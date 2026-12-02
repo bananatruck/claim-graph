@@ -385,9 +385,12 @@ impl Workspace<'_> {
 /// On Unix the entry is looked up again in the bound directory at the last moment, and the
 /// replacement is refused if it is, or links to, an input. The rename then replaces the
 /// directory entry itself and never writes through a link, so a link put there after that
-/// look-up is replaced, not followed. What remains: another process that can write to the
-/// input's own directory could move the input into the entry's place in that instant, but
-/// such a process can already delete or change the input itself.
+/// look-up is replaced, not followed. What remains: the look-up and the rename are two
+/// steps, so another process can change the entry in that instant. One that can write to
+/// the store's directory can put a hard link to an input there; the rename then removes only
+/// that extra name, and the input keeps its content under its own name. One that can also
+/// write to the input's own directory can move the input itself there, and the rename
+/// replaces it; such a process can already delete the input.
 fn replace_entry(
     destination: &Destination,
     workspace: &Workspace,
