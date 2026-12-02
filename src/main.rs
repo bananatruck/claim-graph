@@ -247,11 +247,13 @@ fn write_stdout(output: &str) -> Result<(), String> {
     }
 }
 
-/// Whether two paths reach one file, following symbolic links: the same device and inode.
+/// Whether `store` reaches the file open as `input`, following symbolic links: the same
+/// device and inode. The input is identified by the handle it was read from, so a path to it
+/// that is repointed after the read cannot hide it.
 #[cfg(unix)]
-fn same_file(a: &Path, b: &Path) -> std::io::Result<bool> {
+fn same_file(store: &Path, _input_path: &Path, input: &std::fs::File) -> std::io::Result<bool> {
     use std::os::unix::fs::MetadataExt;
-    let (a, b) = (std::fs::metadata(a)?, std::fs::metadata(b)?);
+    let (a, b) = (std::fs::metadata(store)?, input.metadata()?);
     Ok(a.dev() == b.dev() && a.ino() == b.ino())
 }
 
@@ -261,8 +263,8 @@ fn same_file(a: &Path, b: &Path) -> std::io::Result<bool> {
 /// that name, so the input keeps its content. Standard Rust has no stable file-identity API
 /// for Windows, and untested code would not be a guarantee.
 #[cfg(not(unix))]
-fn same_file(a: &Path, b: &Path) -> std::io::Result<bool> {
-    Ok(std::fs::canonicalize(a)? == std::fs::canonicalize(b)?)
+fn same_file(store: &Path, input_path: &Path, _input: &std::fs::File) -> std::io::Result<bool> {
+    Ok(std::fs::canonicalize(store)? == std::fs::canonicalize(input_path)?)
 }
 
 fn ingest(
@@ -271,18 +273,26 @@ fn ingest(
     store_path: &Path,
     replace: bool,
 ) -> Result<(), String> {
-    let read =
-        |path: &Path| std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()));
-    let draft =
-        parse_draft(&read(draft_path)?).map_err(|e| format!("{}: {e}", draft_path.display()))?;
-    let log =
-        parse_run_log(&read(runs_path)?).map_err(|e| format!("{}: {e}", runs_path.display()))?;
+    // Each input is read from a handle kept open until the store is published, and is
+    // identified by that handle, so the file protected below is the file that was read.
+    let read = |path: &Path| -> Result<(std::fs::File, String), String> {
+        use std::io::Read;
+        let error = |e: std::io::Error| format!("{}: {e}", path.display());
+        let mut file = std::fs::File::open(path).map_err(error)?;
+        let mut text = String::new();
+        file.read_to_string(&mut text).map_err(error)?;
+        Ok((file, text))
+    };
+    let (draft_file, draft_text) = read(draft_path)?;
+    let (runs_file, runs_text) = read(runs_path)?;
+    let draft = parse_draft(&draft_text).map_err(|e| format!("{}: {e}", draft_path.display()))?;
+    let log = parse_run_log(&runs_text).map_err(|e| format!("{}: {e}", runs_path.display()))?;
     // An ingest must never replace its own input. Compared by file identity, so the same
     // file reached through another relative path, a symbolic link or a hard link counts.
     if store_path.exists() {
-        for input in [draft_path, runs_path] {
-            let same =
-                same_file(store_path, input).map_err(|e| format!("{}: {e}", input.display()))?;
+        for (input, file) in [(draft_path, &draft_file), (runs_path, &runs_file)] {
+            let same = same_file(store_path, input, file)
+                .map_err(|e| format!("{}: {e}", input.display()))?;
             if same {
                 return Err(format!(
                     "{} is an input of this ingest ({}); refusing to replace it",
@@ -298,7 +308,7 @@ fn ingest(
         &draft,
         &log,
         replace,
-        &[draft_path, runs_path],
+        &[&draft_file, &runs_file],
     )
     .map_err(|e| e.to_string())?;
     for (claim, reference) in &s.unresolved {

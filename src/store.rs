@@ -103,14 +103,16 @@ pub fn ingest(
     ingest_guarded(path, draft_path, draft, log, replace, &[])
 }
 
-/// `ingest` that also refuses, at the moment of replacement, to replace any of `inputs`.
+/// `ingest` that also refuses, at the moment of replacement, to replace any file open as
+/// `inputs`. The inputs are identified by these handles, which stay open until this returns,
+/// so the file protected is the file that was read, whatever its path names by then.
 pub fn ingest_guarded(
     path: &Path,
     draft_path: &str,
     draft: &Draft,
     log: &RunLog,
     replace: bool,
-    inputs: &[&Path],
+    inputs: &[&std::fs::File],
 ) -> Result<IngestSummary, StoreError> {
     store_uri(path)?;
     if path.exists() {
@@ -209,7 +211,7 @@ fn parent_of(path: &Path) -> &Path {
 
 impl Destination {
     #[cfg(unix)]
-    fn open(path: &Path, inputs: &[&Path]) -> Result<Self, StoreError> {
+    fn open(path: &Path, inputs: &[&std::fs::File]) -> Result<Self, StoreError> {
         use rustix::fs::{Mode, OFlags};
         use std::os::unix::fs::MetadataExt;
         let parent = parent_of(path);
@@ -225,7 +227,7 @@ impl Destination {
         .map_err(std::io::Error::from)?;
         let inputs = inputs
             .iter()
-            .map(|p| std::fs::metadata(p).map(|m| (m.dev(), m.ino())))
+            .map(|f| f.metadata().map(|m| (m.dev(), m.ino())))
             .collect::<Result<_, _>>()?;
         Ok(Self {
             path: path.to_path_buf(),
@@ -239,7 +241,7 @@ impl Destination {
     /// Only Unix is built and tested; elsewhere publication goes by path, after the
     /// command line's own check.
     #[cfg(not(unix))]
-    fn open(path: &Path, _inputs: &[&Path]) -> Result<Self, StoreError> {
+    fn open(path: &Path, _inputs: &[&std::fs::File]) -> Result<Self, StoreError> {
         Ok(Self {
             path: path.to_path_buf(),
             parent: parent_of(path).to_path_buf(),
@@ -765,11 +767,16 @@ mod tests {
         let other_input = dir.path().join("runs.jsonl");
         std::fs::write(&other_input, b"the run log").unwrap();
         let link = dir.path().join("out");
+        let inputs = [
+            std::fs::File::open(&draft).unwrap(),
+            std::fs::File::open(&other_input).unwrap(),
+        ];
+        let inputs = [&inputs[0], &inputs[1]];
 
         // 1. A directory on the store path is repointed at the draft's directory.
         symlink(&a, &link).unwrap();
         let path = link.join("claims.rl");
-        let destination = Destination::open(&path, &[&draft, &other_input]).unwrap();
+        let destination = Destination::open(&path, &inputs).unwrap();
         let workspace = Workspace::create(&destination).unwrap();
         std::fs::write(workspace.store_path(), b"the new store").unwrap();
         let result = replace_entry(&destination, &workspace, || {
@@ -787,7 +794,7 @@ mod tests {
         std::fs::remove_file(&link).unwrap();
         symlink(&a, &link).unwrap();
         std::fs::remove_file(a.join("claims.rl")).unwrap();
-        let destination = Destination::open(&path, &[&draft, &other_input]).unwrap();
+        let destination = Destination::open(&path, &inputs).unwrap();
         let workspace = Workspace::create(&destination).unwrap();
         std::fs::write(workspace.store_path(), b"the new store").unwrap();
         let result = replace_entry(&destination, &workspace, || {
@@ -862,6 +869,34 @@ mod tests {
             std::fs::remove_file(&link).unwrap();
             symlink(&a, &link).unwrap();
         }
+    }
+
+    /// The inputs are identified by the handles they were read from: a path to an input that
+    /// is repointed after the read must not let a replacement overwrite the file that was read.
+    #[cfg(unix)]
+    #[test]
+    fn an_input_repointed_after_it_was_read_is_still_never_replaced() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let (v1, v2) = (dir.path().join("v1"), dir.path().join("v2"));
+        std::fs::create_dir_all(&v1).unwrap();
+        std::fs::create_dir_all(&v2).unwrap();
+        std::fs::write(v1.join("claims.rl"), b"the draft that was read").unwrap();
+        std::fs::write(v2.join("claims.rl"), b"another draft").unwrap();
+        let current = dir.path().join("current");
+        symlink(&v1, &current).unwrap();
+        let input = current.join("claims.rl");
+        let read = std::fs::File::open(&input).unwrap();
+        std::fs::remove_file(&current).unwrap();
+        symlink(&v2, &current).unwrap();
+        let path = v1.join("claims.rl");
+        let destination = Destination::open(&path, &[&read]).unwrap();
+        let workspace = Workspace::create(&destination).unwrap();
+        std::fs::write(workspace.store_path(), b"the new store").unwrap();
+        let result = replace_entry(&destination, &workspace, || {});
+        assert!(matches!(result, Err(StoreError::IsInput(_))), "{result:?}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"the draft that was read");
+        drop(read);
     }
 
     #[test]
