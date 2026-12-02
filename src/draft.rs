@@ -111,8 +111,8 @@ pub fn parse_draft(input: &str) -> Result<Draft, ParseError> {
 
 #[derive(Clone, Copy)]
 enum Block {
-    /// A code fence of `len` backticks, opened on `line`.
-    Fence { len: usize, line: usize },
+    /// A code fence of `len` backticks or tildes (`mark`), opened on `line`.
+    Fence { mark: char, len: usize, line: usize },
     /// A `$$` display-math block opened on `line`.
     Math { line: usize },
 }
@@ -160,11 +160,12 @@ impl Paragraph {
 impl Parser {
     fn line(&mut self, line: usize, raw: &str) -> Result<(), ParseError> {
         let mut trimmed = raw.trim();
-        let ticks = trimmed.chars().take_while(|c| *c == '`').count();
+        let run_of = |mark: char| trimmed.chars().take_while(|c| *c == mark).count();
         match self.block {
-            // A fence closes on a line of at least as many backticks and nothing else.
-            Some(Block::Fence { len, .. }) => {
-                if ticks >= len && trimmed[ticks..].trim().is_empty() {
+            // A fence closes on a line of at least as many of its marks and nothing else.
+            Some(Block::Fence { mark, len, .. }) => {
+                let marks = run_of(mark);
+                if marks >= len && trimmed[marks..].trim().is_empty() {
                     self.block = None;
                 }
                 return Ok(());
@@ -178,10 +179,19 @@ impl Parser {
             None => {}
         }
         // Three or more backticks open a fence, unless the line closes them again,
-        // which makes it inline code.
-        if ticks >= 3 && !trimmed[ticks..].contains('`') {
+        // which makes it inline code. Three or more tildes open one too.
+        let ticks = run_of('`');
+        let tildes = run_of('~');
+        let fence = if ticks >= 3 && !trimmed[ticks..].contains('`') {
+            Some(('`', ticks))
+        } else if tildes >= 3 {
+            Some(('~', tildes))
+        } else {
+            None
+        };
+        if let Some((mark, len)) = fence {
             self.flush()?;
-            self.block = Some(Block::Fence { len: ticks, line });
+            self.block = Some(Block::Fence { mark, len, line });
             return Ok(());
         }
         if let Some(rest) = trimmed.strip_prefix("$$") {
@@ -708,6 +718,22 @@ mod tests {
         assert_eq!(texts(&draft), ["Real text has 2 claims."]);
         let draft = parse_draft("```\ncode\n``` not a close\n```\nText has 3 parts.\n").unwrap();
         assert_eq!(texts(&draft), ["Text has 3 parts."]);
+    }
+
+    #[test]
+    fn a_tilde_fence_is_code_and_closes_only_with_tildes() {
+        let draft = parse_draft(
+            "~~~python\naccuracy = 0.912. loss = 1.5.\n```\nstill code 3.\n~~~\nReal text has 2 claims.\n",
+        )
+        .unwrap();
+        assert_eq!(texts(&draft), ["Real text has 2 claims."]);
+        // A backtick fence does not close on tildes either.
+        let draft = parse_draft("```\ncode 1.\n~~~\ncode 2.\n```\nText has 3 parts.\n").unwrap();
+        assert_eq!(texts(&draft), ["Text has 3 parts."]);
+        assert_eq!(
+            parse_draft("Intro has 1.\n\n~~~\ncode\n").unwrap_err().line,
+            3
+        );
     }
 
     #[test]
