@@ -86,6 +86,8 @@ const CLOSERS: &[char] = &[')', ']', '"', '\'', '\u{201D}', '\u{2019}'];
 /// `classify` decides which ones are checkable claims.
 pub fn parse_draft(input: &str) -> Result<Draft, ParseError> {
     let mut parser = Parser::default();
+    // A byte order mark, which some editors write at the start of UTF-8, is not text.
+    let input = input.strip_prefix('\u{FEFF}').unwrap_or(input);
     for (index, raw) in input.lines().enumerate() {
         parser.line(index + 1, raw)?;
     }
@@ -666,6 +668,15 @@ mod tests {
         let error =
             parse_draft("## References\n- [@a] One.\n##\tAppendix\nWe add 1 note.\n").unwrap_err();
         assert_eq!(error.line, 3, "{error}");
+    }
+
+    #[test]
+    fn a_byte_order_mark_does_not_hide_the_title() {
+        // Editors on Windows often save UTF-8 with a byte order mark; it is not text.
+        let draft =
+            parse_draft("\u{FEFF}# Title\r\n\r\n## Results\r\n\r\nWe reach 0.5.\r\n").unwrap();
+        assert_eq!(draft.title, "Title");
+        assert_eq!(texts(&draft), ["We reach 0.5."]);
     }
 
     #[test]

@@ -30,6 +30,7 @@ Claim Graph turns that cross-reading into graph paths, so every finding names th
 ## Inputs
 
 All inputs in this repository are synthetic and say so in their first lines.
+Both inputs are UTF-8; a byte order mark at the start of either is ignored.
 There are two datasets: `data/synthetic/` (small and tidy) and `data/synthetic/messy/` (abbreviations, lists, a table, code, rounded and conflicting figures, a superseded experiment, a run the log never recorded, and an out-of-order run log with extra fields).
 
 ### Draft (Markdown)
