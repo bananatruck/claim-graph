@@ -1,4 +1,36 @@
-Script started on 2026-11-24 15:15:28-08:00 [COMMAND="PAUSE=2 bash submission/demo.sh" <not executed on terminal>]
+Script started on 2026-12-01 23:07:49-08:00 [COMMAND="PAUSE=2 bash submission/demo.sh" <not executed on terminal>]
+
+$ ls -l store/claim-graph.rl store/messy.rl
+-rw-r--r-- 1 root root 45056 Dec  1 18:10 store/claim-graph.rl
+-rw-r--r-- 1 root root 53248 Dec  1 18:10 store/messy.rl
+
+$ claim-graph query --store store/claim-graph.rl 'MATCH (n) UNWIND labels(n) AS label RETURN label, count(*) AS nodes ORDER BY label'
+label	nodes
+'Claim'	7
+'Derivation'	1
+'Draft'	1
+'Experiment'	3
+'Figure'	4
+'Metric'	3
+'Run'	4
+'Sentence'	8
+'Source'	3
+(9 rows)
+
+$ claim-graph query --store store/claim-graph.rl 'MATCH ()-[r]->() RETURN type(r) AS relationship, count(*) AS edges ORDER BY relationship'
+relationship	edges
+'CITES'	2
+'DERIVED_AS'	1
+'HAS_RUN'	4
+'HAS_SENTENCE'	8
+'LISTS'	2
+'MATCHES'	1
+'MINUEND'	1
+'PRODUCED'	3
+'STATES'	4
+'SUBTRAHEND'	1
+'SUPPORTED_BY'	4
+(11 rows)
 
 $ claim-graph ingest --replace --draft data/synthetic/draft.md --runs data/synthetic/runs.jsonl --store out/claim-graph.rl
 warning: C7 references @okafor2023, which is not defined
@@ -76,4 +108,4 @@ chain
 ['E11', 'E10']
 (3 rows)
 
-Script done on 2026-11-24 15:15:42-08:00 [COMMAND_EXIT_CODE="0"]
+Script done on 2026-12-01 23:08:10-08:00 [COMMAND_EXIT_CODE="0"]

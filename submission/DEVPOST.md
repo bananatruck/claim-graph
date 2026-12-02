@@ -1,7 +1,7 @@
 # Devpost submission text: Claim Graph
 
-Draft for Kesh to review, edit and paste into the Devpost form.
-Lines marked TODO need Kesh.
+Text to paste into the Devpost form.
+`https://youtu.be/Fgfsx3Ew8Kw` is replaced with the video's URL once it is uploaded.
 
 ## Project name
 
@@ -13,8 +13,14 @@ Find the claims in a research agent's draft that rest on nothing, on a supersede
 
 ## Links
 
-- Repository: TODO (public GitHub repository, tagged with the topics `relate` and `relate-neo4j-hackathon`)
-- Demo video: TODO (1 to 2 minutes, viewable without a login)
+- Repository: https://github.com/bananatruck/claim-graph
+- Demo video (1 minute 50 seconds, silent, captioned): https://youtu.be/Fgfsx3Ew8Kw
+
+## Check it in three minutes
+
+The repository holds two persisted Relate stores, `store/claim-graph.rl` and `store/messy.rl`, each one file.
+After `cargo build --release`, `./target/release/claim-graph audit --store store/messy.rl` prints 5 findings from the committed store, and `./target/release/claim-graph query --store store/claim-graph.rl "MATCH (n) UNWIND labels(n) AS label RETURN label, count(*) AS nodes ORDER BY label"` shows what the graph holds.
+Every command except `ingest` opens the store read-only, and `cargo test` rebuilds both stores from the synthetic inputs and checks that the committed ones hold exactly that graph.
 
 ## Inspiration
 
@@ -58,14 +64,31 @@ The repository includes two synthetic datasets, written by hand and labelled as 
 
 ## AI tools
 
-Claim Graph was built by AI coding agents directed by Kesh, and reviewed by independent automated reviewers.
-TODO (Kesh): if the form asks for tools by name, list them here.
+AI coding agents built Claim Graph, directed by Kesh.
 
-## Challenges
+- Claude Opus 5.5 agents wrote the specification, the code, the tests and the submission material, and fixed the review findings.
+- Fable 5.2 planned the work, wrote the briefs, and checked, pushed and merged each change.
+- Antigravity (Gemini 4 Argon) read the finished build once as an adversarial reviewer; its findings were fixed by the agents above, and none of its own edits were committed.
+- CodeRabbit reviewed every pull request.
+
+The demo video is a terminal recording of `submission/demo.sh` rendered to video with captions by the same agents; no output in it was typed by hand.
+
+## Challenges we ran into
 
 - Making the graph decide what is missing, instead of resolving the draft's references in application code first: dangling references became nodes without the relationship that would make them count, and whether each reference supports its claim is decided in Cypher.
 - Matching numbers honestly: a figure matches a metric only within the precision it was written with, so 71.3% matches 0.7128 but not 0.714; signs count, version strings and model names are not numbers, bare integers are treated as counts, and a difference counts only between completed runs the claim actually cites.
 - Relate's `.rl` bytes change on every rebuild, so the committed stores are checked by content: the tests rebuild them and compare a canonical dump.
+
+## Accomplishments that we're proud of
+
+- Support is decided by the graph: every answer is a Cypher query on the reopened, read-only store, and a reference that the inputs do not define is a node the same queries find.
+- `trace` explains a number that no run produced directly, such as "6.1 points" as run r-002 (0.713) minus run r-001 (0.652).
+- The committed stores are part of the test suite: `cargo test` (145 tests) rebuilds both and compares them by content.
+
+## What we learned
+
+- Whether a claim is supported is a path question, so it reads naturally as Cypher: `CITES|SUPPORTED_BY|HAS_RUN*1..2` for support and an unbounded `SUPERSEDES*` for stale experiments, with no recursion in application code.
+- Treating a missing thing as a node without the relationship that would make it count keeps the gaps visible in the store a judge inspects, instead of hiding them in the parser.
 
 ## What's next
 
