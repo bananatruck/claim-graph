@@ -72,6 +72,7 @@ The one choice that makes every item read is the list: `1,23` is 1 and 23, `1,02
 A word that reads as one figure or a range is never a list, so `1,500` is 1,500 and `0.5-1,500` is 0.5 and 1,500.
 A list with more than one such choice, such as `1,234,5` (1,234 and 5, or 1, 234 and 5), is a parse error naming its line, so no reading is picked that might match a metric; a list with none is an identifier.
 A leading minus sign (`-0.25`, `−3.1%`) belongs to the figure; a dash between two figures (`10-20`, `71.3%-73.9%`) is a range.
+A percent sign or `points` written once after a range applies to both ends, so `93.4-95.0%` is 93.4% to 95.0%.
 A leading dot (`.713`) and an exponent (`1.0e-3`) are part of the number; the exponent scales both the value and the written precision.
 A unit suffix of up to three letters (`12.5ms`, `10k`, `3x`) is kept as written but does not rescale the number.
 `71.3%` and "71.3 points" (or `point`, `pp`, as a whole word, so `3 pp_score` is a count) are on the percent scale: stored as 0.713, and as written, 71.3.
