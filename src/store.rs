@@ -35,6 +35,8 @@ pub enum StoreError {
     NotSingleFile(PathBuf),
     /// The store already exists and `replace` was not set.
     Exists(PathBuf),
+    /// The store path names one of the ingest's own inputs.
+    IsInput(PathBuf),
     /// There is no store at the path.
     Missing(PathBuf),
     /// The path is not valid UTF-8, which Relate's open call needs.
@@ -56,6 +58,11 @@ impl fmt::Display for StoreError {
             StoreError::Exists(p) => write!(
                 f,
                 "store already exists: {} (pass --replace to rebuild it)",
+                p.display()
+            ),
+            StoreError::IsInput(p) => write!(
+                f,
+                "{} is an input of this ingest; refusing to replace it",
                 p.display()
             ),
             StoreError::Missing(p) => write!(f, "no store at {}", p.display()),
@@ -93,6 +100,23 @@ pub fn ingest(
     log: &RunLog,
     replace: bool,
 ) -> Result<IngestSummary, StoreError> {
+    ingest_guarded(path, draft_path, draft, log, replace, &[])
+}
+
+/// `ingest` that also refuses, at the moment of replacement, to replace any file open as
+/// `inputs`. The inputs are identified by these handles, which stay open until this returns,
+/// so the file protected is the file that was read, whatever its path names by then.
+///
+/// Only on Unix: elsewhere standard Rust has no stable file identity, `inputs` is ignored,
+/// and the caller's own check is the only one (the command line compares canonical paths).
+pub fn ingest_guarded(
+    path: &Path,
+    draft_path: &str,
+    draft: &Draft,
+    log: &RunLog,
+    replace: bool,
+    inputs: &[&std::fs::File],
+) -> Result<IngestSummary, StoreError> {
     store_uri(path)?;
     if path.exists() {
         if !replace {
@@ -105,73 +129,341 @@ pub fn ingest(
             )));
         }
     }
-    // A fresh directory beside the store, created exclusively, holds the store while it is
-    // built, so no two ingests can share a temporary path; it is removed when dropped.
-    let parent = match path.parent() {
-        Some(p) if !p.as_os_str().is_empty() => p,
-        _ => Path::new("."),
-    };
-    let workspace = tempfile::Builder::new()
-        .prefix(".claim-graph-ingest-")
-        .tempdir_in(parent)?;
-    publish(
-        path,
-        &workspace.path().join("store.rl"),
-        draft_path,
-        draft,
-        log,
-        replace,
-    )
+    // The destination is bound now, before anything is built, and the workspace is created
+    // beneath it (the rule is stated on `Destination`).
+    let destination = Destination::open(path, if replace { inputs } else { &[] })?;
+    let workspace = Workspace::create(&destination)?;
+    publish(&workspace, draft_path, draft, log, &destination, replace)
 }
 
-/// Build the store at `temporary`, then move it to `path`.
+/// Build the store in `workspace`, then publish it at `destination`.
 ///
 /// Without `replace`, the store is published with a hard link, which fails atomically if
-/// `path` exists by then, so a store another ingest published meanwhile is never replaced;
-/// checking `path.exists()` again first would leave the race open. With `replace`, a rename
-/// swaps the new store in. The temporary file sits beside `path`, on the same file system.
+/// the destination exists by then, so a store another ingest published meanwhile is never
+/// replaced; checking for it again first would leave the race open. With `replace`, a
+/// rename swaps the new store in (see `replace_entry`). The workspace is beneath the
+/// destination's directory, on the same file system.
 fn publish(
-    path: &Path,
-    temporary: &Path,
+    workspace: &Workspace,
     draft_path: &str,
     draft: &Draft,
     log: &RunLog,
+    destination: &Destination,
     replace: bool,
 ) -> Result<IngestSummary, StoreError> {
-    if temporary.exists() {
-        // Someone else's file: report it and leave it alone.
-        return Err(StoreError::Exists(temporary.to_path_buf()));
+    if workspace.holds_store() {
+        // Not built by this call: report it and leave it alone.
+        return Err(StoreError::Exists(workspace.store_path().to_path_buf()));
     }
-    let result = build(temporary, draft_path, draft, log).and_then(|summary| {
+    let result = build(workspace.store_path(), draft_path, draft, log).and_then(|summary| {
         if replace {
-            std::fs::rename(temporary, path)?;
+            replace_entry(destination, workspace, || {})?;
         } else {
-            link_into_place(temporary, path)?;
+            link_into_place(destination, workspace)?;
         }
         Ok(summary)
     });
     if result.is_err() {
-        let _ = std::fs::remove_file(temporary);
+        let _ = workspace.remove_store();
     }
     result
 }
 
-/// Publish the complete store at `temporary` as `path` with a hard link, which fails
-/// atomically if `path` exists. Once the link exists the store is published, so only the
-/// link decides the result: the temporary name is a second name for the same file, and
-/// if removing it fails here, dropping the workspace directory removes it where it can.
-fn link_into_place(temporary: &Path, path: &Path) -> Result<(), StoreError> {
-    link_then_remove(temporary, path, |p| std::fs::remove_file(p))
+/// The name of the store inside its workspace.
+const STORE_FILE: &str = "store.rl";
+
+/// Where an ingest publishes, bound when the ingest starts, and the identities of the
+/// inputs, which a replacement must never replace.
+///
+/// The rule publication follows: once the ingest has started, no name on the store path is
+/// looked up again for anything that decides what is published or where it goes.
+/// On Unix the directory that holds the store is opened once, here.
+/// The workspace is created beneath that handle and held open as well (`Workspace`).
+/// The final link or rename names its source relative to the workspace handle and its
+/// destination relative to the directory handle.
+/// A directory on the store path that another process repoints later (which needs write
+/// access to a directory above the store's) can then redirect neither end.
+/// Binding one end is not enough: a source looked up again by name can be swapped for a
+/// planted file, which the bound destination would then receive.
+///
+/// The build is the one step that goes by path, because Relate opens a store only by path.
+/// Relate opens and locks the store file once and works through that handle
+/// (relate-storage 1.2.0, src/vfs/bundle/host.rs, `lock_host`), so a path repointed during
+/// the build sends the store elsewhere; the workspace handle then finds nothing to publish
+/// and the ingest fails. What the build wrote there is left there: removing it would mean
+/// trusting the repointed path by name, and whoever repointed it could read the store while
+/// it was being built anyway.
+///
+/// A process that can write to the store's own directory is outside what this protects
+/// against, because it can replace the published store itself.
+pub(crate) struct Destination {
+    path: PathBuf,
+    parent: PathBuf,
+    #[cfg(unix)]
+    dir: rustix::fd::OwnedFd,
+    #[cfg(unix)]
+    name: std::ffi::OsString,
+    #[cfg(unix)]
+    inputs: Vec<(u64, u64)>,
 }
 
-/// `link_into_place` with the removal of the temporary name passed in, so a test can make
-/// it fail without depending on file permissions or the privileges of the process.
-fn link_then_remove(
-    temporary: &Path,
-    path: &Path,
-    remove: impl FnOnce(&Path) -> std::io::Result<()>,
+fn parent_of(path: &Path) -> &Path {
+    match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    }
+}
+
+impl Destination {
+    #[cfg(unix)]
+    fn open(path: &Path, inputs: &[&std::fs::File]) -> Result<Self, StoreError> {
+        use rustix::fs::{Mode, OFlags};
+        use std::os::unix::fs::MetadataExt;
+        let parent = parent_of(path);
+        let name = path
+            .file_name()
+            .ok_or_else(|| StoreError::NotSingleFile(path.to_path_buf()))?
+            .to_os_string();
+        // The handle is only ever a base for lookups, so on Linux it is a path-only handle,
+        // which needs no permission to list the directory: writing to it and searching it
+        // is what publishing needs. Elsewhere the directory must also be readable.
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        let access = OFlags::PATH;
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        let access = OFlags::RDONLY;
+        let dir = rustix::fs::open(
+            parent,
+            OFlags::DIRECTORY | access | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(std::io::Error::from)?;
+        let inputs = inputs
+            .iter()
+            .map(|f| f.metadata().map(|m| (m.dev(), m.ino())))
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            path: path.to_path_buf(),
+            parent: parent.to_path_buf(),
+            dir,
+            name,
+            inputs,
+        })
+    }
+
+    /// Only Unix is built and tested; elsewhere publication goes by path, after the
+    /// command line's own check.
+    #[cfg(not(unix))]
+    fn open(path: &Path, _inputs: &[&std::fs::File]) -> Result<Self, StoreError> {
+        Ok(Self {
+            path: path.to_path_buf(),
+            parent: parent_of(path).to_path_buf(),
+        })
+    }
+}
+
+/// A fresh directory beneath the destination's directory that holds the store while it is
+/// built. It is created exclusively, so no two ingests share it, readable and writable only
+/// by its owner, and removed with everything in it when dropped.
+pub(crate) struct Workspace<'a> {
+    /// The store's path for the build, which opens it by name (see `Destination`).
+    store: PathBuf,
+    #[cfg(unix)]
+    parent: rustix::fd::BorrowedFd<'a>,
+    #[cfg(unix)]
+    name: String,
+    #[cfg(unix)]
+    dir: rustix::fd::OwnedFd,
+    #[cfg(not(unix))]
+    dir: tempfile::TempDir,
+    #[cfg(not(unix))]
+    _destination: std::marker::PhantomData<&'a Destination>,
+}
+
+#[cfg(unix)]
+impl<'a> Workspace<'a> {
+    fn create(destination: &'a Destination) -> Result<Self, StoreError> {
+        use rustix::fd::AsFd;
+        use rustix::fs::{AtFlags, Mode, OFlags};
+        use std::hash::{BuildHasher, RandomState};
+        let random = RandomState::new();
+        for attempt in 0u32..64 {
+            let name = format!(
+                ".claim-graph-ingest-{:016x}",
+                random.hash_one((std::process::id(), attempt))
+            );
+            match rustix::fs::mkdirat(&destination.dir, name.as_str(), Mode::RWXU) {
+                Ok(()) => {}
+                Err(rustix::io::Errno::EXIST) => continue,
+                Err(e) => return Err(std::io::Error::from(e).into()),
+            }
+            let dir = match rustix::fs::openat(
+                &destination.dir,
+                name.as_str(),
+                OFlags::DIRECTORY | OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+            ) {
+                Ok(dir) => dir,
+                Err(e) => {
+                    let _ =
+                        rustix::fs::unlinkat(&destination.dir, name.as_str(), AtFlags::REMOVEDIR);
+                    return Err(std::io::Error::from(e).into());
+                }
+            };
+            return Ok(Self {
+                store: destination.parent.join(&name).join(STORE_FILE),
+                parent: destination.dir.as_fd(),
+                name,
+                dir,
+            });
+        }
+        Err(StoreError::Io(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            format!(
+                "could not create a fresh workspace directory in {}",
+                destination.parent.display()
+            ),
+        )))
+    }
+
+    fn holds_store(&self) -> bool {
+        rustix::fs::statat(&self.dir, STORE_FILE, rustix::fs::AtFlags::SYMLINK_NOFOLLOW).is_ok()
+    }
+
+    fn remove_store(&self) -> std::io::Result<()> {
+        rustix::fs::unlinkat(&self.dir, STORE_FILE, rustix::fs::AtFlags::empty())
+            .map_err(std::io::Error::from)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Workspace<'_> {
+    fn drop(&mut self) {
+        use rustix::fs::AtFlags;
+        // Whatever the build left here is removed through the handle, never by name.
+        let names: Vec<std::ffi::CString> = rustix::fs::Dir::read_from(&self.dir)
+            .map(|entries| {
+                entries
+                    .filter_map(Result::ok)
+                    .map(|e| e.file_name().to_owned())
+                    .filter(|n| n.as_bytes() != b"." && n.as_bytes() != b"..")
+                    .collect()
+            })
+            .unwrap_or_default();
+        for name in &names {
+            let _ = rustix::fs::unlinkat(&self.dir, name.as_c_str(), AtFlags::empty());
+        }
+        let _ = rustix::fs::unlinkat(self.parent, self.name.as_str(), AtFlags::REMOVEDIR);
+    }
+}
+
+#[cfg(not(unix))]
+impl<'a> Workspace<'a> {
+    fn create(destination: &'a Destination) -> Result<Self, StoreError> {
+        let dir = tempfile::Builder::new()
+            .prefix(".claim-graph-ingest-")
+            .tempdir_in(&destination.parent)?;
+        Ok(Self {
+            store: dir.path().join(STORE_FILE),
+            dir,
+            _destination: std::marker::PhantomData,
+        })
+    }
+
+    fn holds_store(&self) -> bool {
+        self.store.exists()
+    }
+
+    fn remove_store(&self) -> std::io::Result<()> {
+        std::fs::remove_file(&self.store)
+    }
+}
+
+impl Workspace<'_> {
+    fn store_path(&self) -> &Path {
+        &self.store
+    }
+}
+
+/// Replace the destination entry with the complete store in `workspace`. `before` runs just
+/// before the replacement, so a test can change the file system at that point.
+///
+/// On Unix the entry is looked up again in the bound directory at the last moment, and the
+/// replacement is refused if it is, or links to, an input. The rename then replaces the
+/// directory entry itself and never writes through a link, so a link put there after that
+/// look-up is replaced, not followed. What remains: the look-up and the rename are two
+/// steps, so another process can change the entry in that instant. One that can write to
+/// the store's directory can put a hard link to an input there; the rename then removes only
+/// that extra name, and the input keeps its content under its own name. One that can also
+/// write to the input's own directory can move the input itself there, and the rename
+/// replaces it; such a process can already delete the input.
+fn replace_entry(
+    destination: &Destination,
+    workspace: &Workspace,
+    before: impl FnOnce(),
 ) -> Result<(), StoreError> {
-    match std::fs::hard_link(temporary, path) {
+    before();
+    #[cfg(unix)]
+    {
+        use rustix::fs::AtFlags;
+        // `st_dev` and `st_ino` are not u64 on every Unix.
+        #[allow(clippy::unnecessary_cast)]
+        if let Ok(st) = rustix::fs::statat(&destination.dir, &destination.name, AtFlags::empty())
+            && destination
+                .inputs
+                .contains(&(st.st_dev as u64, st.st_ino as u64))
+        {
+            return Err(StoreError::IsInput(destination.path.clone()));
+        }
+        rustix::fs::renameat(
+            &workspace.dir,
+            STORE_FILE,
+            &destination.dir,
+            &destination.name,
+        )
+        .map_err(std::io::Error::from)?;
+    }
+    #[cfg(not(unix))]
+    std::fs::rename(workspace.store_path(), &destination.path)?;
+    Ok(())
+}
+
+/// Publish the complete store in `workspace` at `destination` with a hard link, which fails
+/// atomically if the destination exists. Once the link exists the store is published, so
+/// only the link decides the result: the workspace name is a second name for the same file,
+/// and if removing it fails here, dropping the workspace removes it where it can.
+fn link_into_place(destination: &Destination, workspace: &Workspace) -> Result<(), StoreError> {
+    link_then_remove(
+        &destination.path,
+        || {
+            #[cfg(unix)]
+            {
+                rustix::fs::linkat(
+                    &workspace.dir,
+                    STORE_FILE,
+                    &destination.dir,
+                    &destination.name,
+                    rustix::fs::AtFlags::empty(),
+                )
+                .map_err(std::io::Error::from)
+            }
+            #[cfg(not(unix))]
+            {
+                std::fs::hard_link(workspace.store_path(), &destination.path)
+            }
+        },
+        || workspace.remove_store(),
+    )
+}
+
+/// `link_into_place` with the link and the removal of the workspace name passed in, so a
+/// test can make the removal fail without depending on file permissions or the privileges
+/// of the process. `path` names the destination in messages.
+fn link_then_remove(
+    path: &Path,
+    link: impl FnOnce() -> std::io::Result<()>,
+    remove: impl FnOnce() -> std::io::Result<()>,
+) -> Result<(), StoreError> {
+    match link() {
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             return Err(StoreError::Exists(path.to_path_buf()));
         }
@@ -188,7 +480,7 @@ fn link_then_remove(
         }
         Ok(()) => {}
     }
-    let _ = remove(temporary);
+    let _ = remove();
     Ok(())
 }
 
@@ -203,7 +495,15 @@ fn build(
         return Err(StoreError::Exists(path.to_path_buf()));
     }
     let rows = rows(draft_path, draft, log);
-    let db = relate::Database::open(uri)?;
+    // The codec is pinned: otherwise RELATE_SNAPSHOT_FORMAT in the environment chooses it
+    // for a new store (relate 1.2.0, open_config.rs resolve_snapshot_codec).
+    let db = relate::Database::open_with(
+        uri,
+        relate::OpenOptions {
+            snapshot_codec: Some(relate::SnapshotCodecKind::Json),
+            ..Default::default()
+        },
+    )?;
     let mut conn = db.connect()?;
     conn.begin()?;
     for (statement, param) in queries::WRITES {
@@ -409,20 +709,37 @@ mod tests {
     use crate::runlog::parse_run_log;
 
     #[test]
-    fn a_failed_ingest_leaves_a_temporary_file_it_did_not_create() {
+    fn a_failed_ingest_leaves_a_store_file_it_did_not_build() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("claims.rl");
-        let temporary = dir.path().join(".claims.someone-else.rl");
-        std::fs::write(&temporary, b"another ingest's store").unwrap();
+        let destination = Destination::open(&path, &[]).unwrap();
+        let workspace = Workspace::create(&destination).unwrap();
+        std::fs::write(workspace.store_path(), b"another ingest's store").unwrap();
         let draft = parse_draft(include_str!("../data/synthetic/draft.md")).unwrap();
         let log = parse_run_log(include_str!("../data/synthetic/runs.jsonl")).unwrap();
-        let result = publish(&path, &temporary, "draft.md", &draft, &log, false);
+        let result = publish(&workspace, "draft.md", &draft, &log, &destination, false);
         assert!(matches!(result, Err(StoreError::Exists(_))));
         assert_eq!(
-            std::fs::read(&temporary).unwrap(),
+            std::fs::read(workspace.store_path()).unwrap(),
             b"another ingest's store"
         );
         assert!(!path.exists());
+    }
+
+    /// The workspace is a directory of its own beside the store, and nothing of it is left
+    /// once the ingest is over.
+    #[test]
+    fn the_workspace_is_removed_when_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("claims.rl");
+        let destination = Destination::open(&path, &[]).unwrap();
+        let workspace = Workspace::create(&destination).unwrap();
+        let store = workspace.store_path().to_path_buf();
+        assert_eq!(store.parent().unwrap().parent().unwrap(), dir.path());
+        std::fs::write(&store, b"a store").unwrap();
+        std::fs::write(store.with_file_name("other"), b"left by the build").unwrap();
+        drop(workspace);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
     /// Once the hard link exists the store is published; failing to remove the temporary
@@ -435,28 +752,209 @@ mod tests {
         std::fs::write(&temporary, b"complete store").unwrap();
         let path = dir.path().join("claims.rl");
         let mut attempted = false;
-        let result = link_then_remove(&temporary, &path, |p: &Path| {
-            attempted = p == temporary;
-            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
-        });
+        let result = link_then_remove(
+            &path,
+            || std::fs::hard_link(&temporary, &path),
+            || {
+                attempted = true;
+                Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+            },
+        );
         assert!(attempted);
         assert!(result.is_ok(), "{result:?}");
         assert_eq!(std::fs::read(&path).unwrap(), b"complete store");
     }
 
+    /// The input check runs before the store is built; another process with write access
+    /// to the store's directories could change them before the store is published. These
+    /// changes are made at that seam, deterministically.
+    #[cfg(unix)]
+    #[test]
+    fn a_swap_before_publication_cannot_replace_an_input() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        // The draft happens to be named like the store, in another directory.
+        let draft = b.join("claims.rl");
+        std::fs::write(&draft, b"the draft").unwrap();
+        let other_input = dir.path().join("runs.jsonl");
+        std::fs::write(&other_input, b"the run log").unwrap();
+        let link = dir.path().join("out");
+        let inputs = [
+            std::fs::File::open(&draft).unwrap(),
+            std::fs::File::open(&other_input).unwrap(),
+        ];
+        let inputs = [&inputs[0], &inputs[1]];
+
+        // 1. A directory on the store path is repointed at the draft's directory.
+        symlink(&a, &link).unwrap();
+        let path = link.join("claims.rl");
+        let destination = Destination::open(&path, &inputs).unwrap();
+        let workspace = Workspace::create(&destination).unwrap();
+        std::fs::write(workspace.store_path(), b"the new store").unwrap();
+        let result = replace_entry(&destination, &workspace, || {
+            std::fs::remove_file(&link).unwrap();
+            symlink(&b, &link).unwrap();
+        });
+        assert_eq!(std::fs::read(&draft).unwrap(), b"the draft", "{result:?}");
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(
+            std::fs::read(a.join("claims.rl")).unwrap(),
+            b"the new store"
+        );
+
+        // 2. The store entry itself becomes a link to an input: refused, input intact.
+        std::fs::remove_file(&link).unwrap();
+        symlink(&a, &link).unwrap();
+        std::fs::remove_file(a.join("claims.rl")).unwrap();
+        let destination = Destination::open(&path, &inputs).unwrap();
+        let workspace = Workspace::create(&destination).unwrap();
+        std::fs::write(workspace.store_path(), b"the new store").unwrap();
+        let result = replace_entry(&destination, &workspace, || {
+            symlink(&other_input, a.join("claims.rl")).unwrap();
+        });
+        assert!(result.is_err(), "{result:?}");
+        assert_eq!(std::fs::read(&other_input).unwrap(), b"the run log");
+    }
+
+    /// Both ends of the publication resolve through held handles: repointing a directory
+    /// on the store path after the build cannot substitute a planted file for the new
+    /// store, and repointing it before the build sends the build elsewhere, so nothing is
+    /// published (see `Destination`).
+    #[cfg(unix)]
+    #[test]
+    fn a_swap_on_the_store_path_cannot_substitute_the_new_store() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        let link = dir.path().join("out");
+        symlink(&a, &link).unwrap();
+        let path = link.join("claims.rl");
+        // The same workspace name under the other directory, as a planted look-alike.
+        let planted = |workspace: &Workspace| {
+            let relative = workspace.store_path().strip_prefix(&link).unwrap();
+            std::fs::create_dir_all(b.join(relative).parent().unwrap()).unwrap();
+            b.join(relative)
+        };
+
+        for replace in [false, true] {
+            // 1. Repointed after the build: the new store is published, not the planted one.
+            let destination = Destination::open(&path, &[]).unwrap();
+            let workspace = Workspace::create(&destination).unwrap();
+            let decoy = planted(&workspace);
+            std::fs::write(&decoy, b"a planted store").unwrap();
+            std::fs::write(workspace.store_path(), b"the new store").unwrap();
+            std::fs::remove_file(&link).unwrap();
+            symlink(&b, &link).unwrap();
+            let result = if replace {
+                replace_entry(&destination, &workspace, || {})
+            } else {
+                link_into_place(&destination, &workspace)
+            };
+            assert!(result.is_ok(), "{result:?}");
+            assert_eq!(
+                std::fs::read(a.join("claims.rl")).unwrap(),
+                b"the new store"
+            );
+            assert!(!b.join("claims.rl").exists());
+
+            // 2. Repointed before the build: the build lands elsewhere, nothing is published.
+            std::fs::remove_file(&link).unwrap();
+            symlink(&a, &link).unwrap();
+            std::fs::remove_file(a.join("claims.rl")).unwrap();
+            let destination = Destination::open(&path, &[]).unwrap();
+            let workspace = Workspace::create(&destination).unwrap();
+            let elsewhere = planted(&workspace);
+            std::fs::remove_file(&link).unwrap();
+            symlink(&b, &link).unwrap();
+            std::fs::write(workspace.store_path(), b"built elsewhere").unwrap();
+            assert_eq!(std::fs::read(&elsewhere).unwrap(), b"built elsewhere");
+            let result = if replace {
+                replace_entry(&destination, &workspace, || {})
+            } else {
+                link_into_place(&destination, &workspace)
+            };
+            assert!(result.is_err(), "{result:?}");
+            assert!(!a.join("claims.rl").exists());
+            assert!(!b.join("claims.rl").exists());
+            std::fs::remove_file(&link).unwrap();
+            symlink(&a, &link).unwrap();
+        }
+    }
+
+    /// The inputs are identified by the handles they were read from: a path to an input that
+    /// is repointed after the read must not let a replacement overwrite the file that was read.
+    #[cfg(unix)]
+    #[test]
+    fn an_input_repointed_after_it_was_read_is_still_never_replaced() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let (v1, v2) = (dir.path().join("v1"), dir.path().join("v2"));
+        std::fs::create_dir_all(&v1).unwrap();
+        std::fs::create_dir_all(&v2).unwrap();
+        std::fs::write(v1.join("claims.rl"), b"the draft that was read").unwrap();
+        std::fs::write(v2.join("claims.rl"), b"another draft").unwrap();
+        let current = dir.path().join("current");
+        symlink(&v1, &current).unwrap();
+        let input = current.join("claims.rl");
+        let read = std::fs::File::open(&input).unwrap();
+        std::fs::remove_file(&current).unwrap();
+        symlink(&v2, &current).unwrap();
+        let path = v1.join("claims.rl");
+        let destination = Destination::open(&path, &[&read]).unwrap();
+        let workspace = Workspace::create(&destination).unwrap();
+        std::fs::write(workspace.store_path(), b"the new store").unwrap();
+        let result = replace_entry(&destination, &workspace, || {});
+        assert!(matches!(result, Err(StoreError::IsInput(_))), "{result:?}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"the draft that was read");
+        drop(read);
+    }
+
+    /// Publishing needs permission to write to and search the store's directory, not to
+    /// list it, with or without `replace`. Only where the directory is bound with a
+    /// path-only handle (see `Destination::open`); elsewhere it must be readable.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[test]
+    fn a_store_directory_that_cannot_be_listed_still_takes_the_store() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        if std::fs::metadata(dir.path()).unwrap().uid() == 0 {
+            // Directory permissions do not bind root; CI runs this test unprivileged.
+            return;
+        }
+        let out = dir.path().join("out");
+        std::fs::create_dir(&out).unwrap();
+        std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o300)).unwrap();
+        let path = out.join("claims.rl");
+        let draft = parse_draft(include_str!("../data/synthetic/draft.md")).unwrap();
+        let log = parse_run_log(include_str!("../data/synthetic/runs.jsonl")).unwrap();
+        let created = ingest(&path, "draft.md", &draft, &log, false);
+        let replaced = ingest(&path, "draft.md", &draft, &log, true);
+        std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(created.is_ok(), "{created:?}");
+        assert!(replaced.is_ok(), "{replaced:?}");
+        assert!(path.is_file());
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 1);
+    }
+
     #[test]
     fn a_failed_hard_link_says_publication_needs_hard_links() {
         let dir = tempfile::tempdir().unwrap();
-        let result = link_into_place(
-            &dir.path().join("missing.rl"),
-            &dir.path().join("claims.rl"),
-        );
+        let path = dir.path().join("claims.rl");
+        let destination = Destination::open(&path, &[]).unwrap();
+        // The workspace holds no store, so the link fails.
+        let workspace = Workspace::create(&destination).unwrap();
+        let result = link_into_place(&destination, &workspace);
         let message = result.unwrap_err().to_string();
         assert!(
             message.contains("needs a file system that supports hard links"),
             "{message}"
         );
-        assert!(!dir.path().join("claims.rl").exists());
+        assert!(!path.exists());
     }
 
     /// Two ingests without `replace` can both pass the first existence check; the one
@@ -467,11 +965,11 @@ mod tests {
         let path = dir.path().join("claims.rl");
         let draft = parse_draft(include_str!("../data/synthetic/draft.md")).unwrap();
         let log = parse_run_log(include_str!("../data/synthetic/runs.jsonl")).unwrap();
+        let destination = Destination::open(&path, &[]).unwrap();
+        let workspace = Workspace::create(&destination).unwrap();
         std::fs::write(&path, b"the store another ingest published").unwrap();
 
-        let workspace = tempfile::tempdir_in(dir.path()).unwrap();
-        let temporary = workspace.path().join("store.rl");
-        let result = publish(&path, &temporary, "draft.md", &draft, &log, false);
+        let result = publish(&workspace, "draft.md", &draft, &log, &destination, false);
         assert!(
             matches!(&result, Err(StoreError::Exists(p)) if p == &path),
             "{result:?}"
@@ -480,9 +978,9 @@ mod tests {
             std::fs::read(&path).unwrap(),
             b"the store another ingest published"
         );
-        assert!(!temporary.exists());
+        assert!(!workspace.holds_store());
 
-        let replaced = publish(&path, &temporary, "draft.md", &draft, &log, true);
+        let replaced = publish(&workspace, "draft.md", &draft, &log, &destination, true);
         assert!(replaced.is_ok(), "{replaced:?}");
         assert_ne!(
             std::fs::read(&path).unwrap(),

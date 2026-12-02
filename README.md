@@ -135,6 +135,13 @@ The store is an ordinary Relate store, so the `relate` CLI should open it too (`
 - Most checks follow paths of one or two hops; the unbounded traversal is the `SUPERSEDES` chain, and number matching compares every figure with every metric, which is fine for one paper and its log.
 - A store holds one draft and is rebuilt on every ingest.
 - Ingest without `--replace` publishes the store with a hard link so it can never overwrite one, so the store must go on a file system with hard links (not FAT or exFAT); `--replace` is not a workaround, because it overwrites.
+- Ingest refuses a `--store` that is one of its inputs. On Unix, where it is built and tested, that holds for any path, symbolic link or hard link to the input; elsewhere it compares canonical paths, which refuses every path to the input itself but does not detect a hard-link alias (replacing that alias leaves the input intact).
+- On Unix, ingest opens the store's directory once at the start, builds in a fresh directory created beneath that handle, and publishes from the one handle to the other, so another process changing the store path meanwhile can redirect neither what is published nor where; if it repoints the path during the build, the build lands elsewhere and nothing is published.
+  On Linux that handle needs only permission to write to and search the store's directory; on other Unix systems the directory must also be readable.
+- On Unix, `--replace` also checks the store's entry again just before replacing it, by the identity of the files the inputs were read from, so it is never replaced while it is, or links to, an input.
+  The check and the rename are two steps, so another process can change the entry between them.
+  A process that can write to the store's directory can put a hard link to an input there; the rename then removes only that extra name, and the input keeps its content under its own name.
+  A process that can also write to the input's own directory can move the input itself there, and the rename replaces it; such a process can already delete the input.
 - Claim Graph does not judge whether a source says what the claim says.
 
 ## Licence
