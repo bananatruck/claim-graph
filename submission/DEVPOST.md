@@ -13,7 +13,7 @@ Find the claims in a research agent's draft that rest on nothing, on a supersede
 
 ## Links
 
-- Repository: TODO (public GitHub repository, tagged with the topics `relate` and `relate-neo4j-hackathon`)
+- Repository: https://github.com/bananatruck/claim-graph
 - Demo video: TODO (1 to 2 minutes, viewable without a login)
 
 ## Inspiration
