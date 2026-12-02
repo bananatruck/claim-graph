@@ -219,9 +219,16 @@ impl Destination {
             .file_name()
             .ok_or_else(|| StoreError::NotSingleFile(path.to_path_buf()))?
             .to_os_string();
+        // The handle is only ever a base for lookups, so on Linux it is a path-only handle,
+        // which needs no permission to list the directory: writing to it and searching it
+        // is what publishing needs. Elsewhere the directory must also be readable.
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        let access = OFlags::PATH;
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        let access = OFlags::RDONLY;
         let dir = rustix::fs::open(
             parent,
-            OFlags::DIRECTORY | OFlags::RDONLY | OFlags::CLOEXEC,
+            OFlags::DIRECTORY | access | OFlags::CLOEXEC,
             Mode::empty(),
         )
         .map_err(std::io::Error::from)?;
@@ -897,6 +904,32 @@ mod tests {
         assert!(matches!(result, Err(StoreError::IsInput(_))), "{result:?}");
         assert_eq!(std::fs::read(&path).unwrap(), b"the draft that was read");
         drop(read);
+    }
+
+    /// Publishing needs permission to write to and search the store's directory, not to
+    /// list it, with or without `replace`.
+    #[cfg(unix)]
+    #[test]
+    fn a_store_directory_that_cannot_be_listed_still_takes_the_store() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        if std::fs::metadata(dir.path()).unwrap().uid() == 0 {
+            // Directory permissions do not bind root; CI runs this test unprivileged.
+            return;
+        }
+        let out = dir.path().join("out");
+        std::fs::create_dir(&out).unwrap();
+        std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o300)).unwrap();
+        let path = out.join("claims.rl");
+        let draft = parse_draft(include_str!("../data/synthetic/draft.md")).unwrap();
+        let log = parse_run_log(include_str!("../data/synthetic/runs.jsonl")).unwrap();
+        let created = ingest(&path, "draft.md", &draft, &log, false);
+        let replaced = ingest(&path, "draft.md", &draft, &log, true);
+        std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(created.is_ok(), "{created:?}");
+        assert!(replaced.is_ok(), "{replaced:?}");
+        assert!(path.is_file());
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 1);
     }
 
     #[test]
