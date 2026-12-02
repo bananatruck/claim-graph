@@ -20,7 +20,7 @@ Find the claims in a research agent's draft that rest on nothing, on a supersede
 
 The repository holds two persisted Relate stores, `store/claim-graph.rl` and `store/messy.rl`, each one file.
 After `cargo build --release`, `./target/release/claim-graph audit --store store/messy.rl` prints 5 findings from the committed store, and `./target/release/claim-graph query --store store/claim-graph.rl "MATCH (n) UNWIND labels(n) AS label RETURN label, count(*) AS nodes ORDER BY label"` shows what the graph holds.
-Every command opens the store read-only, and `cargo test` rebuilds both stores from the synthetic inputs and checks that the committed ones hold exactly that graph.
+Every command except `ingest` opens the store read-only, and `cargo test` rebuilds both stores from the synthetic inputs and checks that the committed ones hold exactly that graph.
 
 ## Inspiration
 
