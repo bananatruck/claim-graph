@@ -73,11 +73,22 @@ AI coding agents built Claim Graph, directed by Kesh.
 
 The demo video is a terminal recording of `submission/demo.sh` rendered to video with captions by the same agents; no output in it was typed by hand.
 
-## Challenges
+## Challenges we ran into
 
 - Making the graph decide what is missing, instead of resolving the draft's references in application code first: dangling references became nodes without the relationship that would make them count, and whether each reference supports its claim is decided in Cypher.
 - Matching numbers honestly: a figure matches a metric only within the precision it was written with, so 71.3% matches 0.7128 but not 0.714; signs count, version strings and model names are not numbers, bare integers are treated as counts, and a difference counts only between completed runs the claim actually cites.
 - Relate's `.rl` bytes change on every rebuild, so the committed stores are checked by content: the tests rebuild them and compare a canonical dump.
+
+## Accomplishments that we're proud of
+
+- Support is decided by the graph: every answer is a Cypher query on the reopened, read-only store, and a reference that the inputs do not define is a node the same queries find.
+- `trace` explains a number that no run produced directly, such as "6.1 points" as run r-002 (0.713) minus run r-001 (0.652).
+- The committed stores are part of the test suite: `cargo test` (145 tests) rebuilds both and compares them by content.
+
+## What we learned
+
+- Whether a claim is supported is a path question, so it reads naturally as Cypher: `CITES|SUPPORTED_BY|HAS_RUN*1..2` for support and an unbounded `SUPERSEDES*` for stale experiments, with no recursion in application code.
+- Treating a missing thing as a node without the relationship that would make it count keeps the gaps visible in the store a judge inspects, instead of hiding them in the parser.
 
 ## What's next
 
