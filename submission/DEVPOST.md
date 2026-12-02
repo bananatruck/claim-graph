@@ -1,7 +1,7 @@
 # Devpost submission text: Claim Graph
 
-Draft for Kesh to review, edit and paste into the Devpost form.
-Lines marked TODO need Kesh.
+Text to paste into the Devpost form.
+`VIDEO_URL_PENDING` is replaced with the video's URL once it is uploaded.
 
 ## Project name
 
@@ -14,7 +14,13 @@ Find the claims in a research agent's draft that rest on nothing, on a supersede
 ## Links
 
 - Repository: https://github.com/bananatruck/claim-graph
-- Demo video: TODO (1 to 2 minutes, viewable without a login)
+- Demo video (1 minute 50 seconds, silent, captioned): VIDEO_URL_PENDING
+
+## Check it in three minutes
+
+The repository holds two persisted Relate stores, `store/claim-graph.rl` and `store/messy.rl`, each one file.
+After `cargo build --release`, `./target/release/claim-graph audit --store store/messy.rl` prints 5 findings from the committed store, and `./target/release/claim-graph query --store store/claim-graph.rl "MATCH (n) UNWIND labels(n) AS label RETURN label, count(*) AS nodes ORDER BY label"` shows what the graph holds.
+Every command opens the store read-only, and `cargo test` rebuilds both stores from the synthetic inputs and checks that the committed ones hold exactly that graph.
 
 ## Inspiration
 
@@ -58,8 +64,14 @@ The repository includes two synthetic datasets, written by hand and labelled as 
 
 ## AI tools
 
-Claim Graph was built by AI coding agents directed by Kesh, and reviewed by independent automated reviewers.
-TODO (Kesh): if the form asks for tools by name, list them here.
+AI coding agents built Claim Graph, directed by Kesh.
+
+- Claude Opus 5.5 agents wrote the specification, the code, the tests and the submission material, and fixed the review findings.
+- Fable 5.2 planned the work, wrote the briefs, and checked, pushed and merged each change.
+- Antigravity (Gemini 4 Argon) read the finished build once as an adversarial reviewer; its findings were fixed by the agents above, and none of its own edits were committed.
+- CodeRabbit reviewed every pull request.
+
+The demo video is a terminal recording of `submission/demo.sh` rendered to video with captions by the same agents; no output in it was typed by hand.
 
 ## Challenges
 
