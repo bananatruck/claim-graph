@@ -47,6 +47,7 @@ There are two datasets: `data/synthetic/` (small and tidy) and `data/synthetic/m
 - A paragraph is a run of non-blank lines; each list item (`- `, `* `, `1. `, `1) `) is its own paragraph.
 - A sentence ends at `.`, `!` or `?`, plus any closing brackets or quotes right after it, followed by whitespace or the end of the paragraph, so `71.3` does not split a sentence and `.)` ends one.
 - Punctuation inside a reference marker never ends a sentence.
+- Reference markers standing alone after a sentence ends (`We reach 93.4%. [run:r1]`) belong to that sentence.
 - A period after `e.g.`, `i.e.`, `Fig.`, `Figs.`, `Sec.`, `Eq.`, `Eqs.`, `Tab.`, `vs.`, `cf.` or `approx.` does not end a sentence; nor does `al.` after `et`, or `No.` before a number.
 - `[@key]`, `[@a; @b]` or `[@a, @b]` cites sources.
 - `[run:ID]` links a sentence to a run, and `[exp:ID]` links it to an experiment.

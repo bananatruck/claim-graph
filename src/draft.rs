@@ -364,7 +364,33 @@ fn split_sentences(text: &str) -> Vec<(usize, &str)> {
         start = end;
     }
     push_trimmed(&mut sentences, text, start, text.len());
-    sentences
+    attach_trailing_markers(text, &markers, sentences)
+}
+
+/// Join a piece that holds only reference markers, as in "We reach 93.4%. [run:r1]", to the
+/// sentence before it, which is the one the markers support.
+fn attach_trailing_markers<'a>(
+    text: &'a str,
+    markers: &[(usize, usize)],
+    pieces: Vec<(usize, &'a str)>,
+) -> Vec<(usize, &'a str)> {
+    let mut joined: Vec<(usize, &'a str)> = Vec::with_capacity(pieces.len());
+    for (offset, piece) in pieces {
+        let end = offset + piece.len();
+        let only_markers = markers.iter().any(|&(a, _)| a == offset)
+            && piece.char_indices().all(|(i, c)| {
+                let at = offset + i;
+                markers.iter().any(|&(a, b)| a <= at && at <= b)
+                    || c.is_whitespace()
+                    || matches!(c, '.' | '!' | '?' | ';' | ',')
+                    || CLOSERS.contains(&c)
+            });
+        match joined.last_mut() {
+            Some((previous, sentence)) if only_markers => *sentence = &text[*previous..end],
+            _ => joined.push((offset, piece)),
+        }
+    }
+    joined
 }
 
 /// Byte ranges of `[@...]`, `[run:...]` and `[exp:...]` markers, to the closing `]` or the
@@ -718,6 +744,25 @@ mod tests {
         assert_eq!(texts(&draft), ["Real text has 2 claims."]);
         let draft = parse_draft("```\ncode\n``` not a close\n```\nText has 3 parts.\n").unwrap();
         assert_eq!(texts(&draft), ["Text has 3 parts."]);
+    }
+
+    #[test]
+    fn a_marker_after_the_full_stop_belongs_to_the_sentence_before_it() {
+        let draft = parse_draft(
+            "We reach 93.4%. [run:r1]\n\nWe also reach 0.5! [@a; @b]. Then 0.7 [exp:E1].\n\n[run:r2] alone has 3 parts.\n",
+        )
+        .unwrap();
+        assert_eq!(
+            texts(&draft),
+            [
+                "We reach 93.4%. [run:r1]",
+                "We also reach 0.5! [@a; @b].",
+                "Then 0.7 [exp:E1].",
+                "[run:r2] alone has 3 parts."
+            ]
+        );
+        assert_eq!(draft.sentences[0].runs, ["r1"]);
+        assert_eq!(draft.sentences[1].citations, ["a", "b"]);
     }
 
     #[test]
