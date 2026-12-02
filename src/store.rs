@@ -910,8 +910,9 @@ mod tests {
     }
 
     /// Publishing needs permission to write to and search the store's directory, not to
-    /// list it, with or without `replace`.
-    #[cfg(unix)]
+    /// list it, with or without `replace`. Only where the directory is bound with a
+    /// path-only handle (see `Destination::open`); elsewhere it must be readable.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     #[test]
     fn a_store_directory_that_cannot_be_listed_still_takes_the_store() {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
