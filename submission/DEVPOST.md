@@ -1,7 +1,7 @@
 # Devpost submission text: Claim Graph
 
 Text to paste into the Devpost form.
-`VIDEO_URL_PENDING` is replaced with the video's URL once it is uploaded.
+`https://youtu.be/Fgfsx3Ew8Kw` is replaced with the video's URL once it is uploaded.
 
 ## Project name
 
@@ -14,7 +14,7 @@ Find the claims in a research agent's draft that rest on nothing, on a supersede
 ## Links
 
 - Repository: https://github.com/bananatruck/claim-graph
-- Demo video (1 minute 50 seconds, silent, captioned): VIDEO_URL_PENDING
+- Demo video (1 minute 50 seconds, silent, captioned): https://youtu.be/Fgfsx3Ew8Kw
 
 ## Check it in three minutes
 
