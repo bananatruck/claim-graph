@@ -106,6 +106,9 @@ pub fn ingest(
 /// `ingest` that also refuses, at the moment of replacement, to replace any file open as
 /// `inputs`. The inputs are identified by these handles, which stay open until this returns,
 /// so the file protected is the file that was read, whatever its path names by then.
+///
+/// Only on Unix: elsewhere standard Rust has no stable file identity, `inputs` is ignored,
+/// and the caller's own check is the only one (the command line compares canonical paths).
 pub fn ingest_guarded(
     path: &Path,
     draft_path: &str,
@@ -187,7 +190,9 @@ const STORE_FILE: &str = "store.rl";
 /// Relate opens and locks the store file once and works through that handle
 /// (relate-storage 1.2.0, src/vfs/bundle/host.rs, `lock_host`), so a path repointed during
 /// the build sends the store elsewhere; the workspace handle then finds nothing to publish
-/// and the ingest fails.
+/// and the ingest fails. What the build wrote there is left there: removing it would mean
+/// trusting the repointed path by name, and whoever repointed it could read the store while
+/// it was being built anyway.
 ///
 /// A process that can write to the store's own directory is outside what this protects
 /// against, because it can replace the published store itself.
