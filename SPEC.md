@@ -30,6 +30,7 @@ Claim Graph turns that cross-reading into graph paths, so every finding names th
 ## Inputs
 
 All inputs in this repository are synthetic and say so in their first lines.
+Both inputs are UTF-8; a byte order mark at the start of either is ignored.
 There are two datasets: `data/synthetic/` (small and tidy) and `data/synthetic/messy/` (abbreviations, lists, a table, code, rounded and conflicting figures, a superseded experiment, a run the log never recorded, and an out-of-order run log with extra fields).
 
 ### Draft (Markdown)
@@ -37,7 +38,7 @@ There are two datasets: `data/synthetic/` (small and tidy) and `data/synthetic/m
 - The first `# ` heading is the draft title; before any section it is only the title, so sentences before the first section have an empty section name.
 - A `## ` heading starts a section; the section name is stored on each sentence.
 - Lines starting with `>` (notes), `|` (table rows) and `![` (images), and deeper headings (three to six `#` followed by a space or the end of the line) are skipped; other text that starts with `#`, such as `#1 reached 74.2%` or a tab after the `#` run (`##\tResults`), is read as a sentence.
-- A line of three or more backticks opens a code fence, closed by a line of at least as many backticks and nothing else; a line that also closes its backticks is inline code, not a fence.
+- A line of three or more backticks or three or more tildes opens a code fence, closed by a line of at least as many of the same character and nothing else; a line that also closes its backticks is inline code, not a fence.
 - A line starting with `$$` opens a math block, closed by a line that starts or ends with `$$`; `$$ ... $$` on one line is removed and the rest of the line kept.
 - A fence or math block still open at the end of the draft is a parse error naming the line that opened it.
 - A number whose value or written precision a 64-bit float cannot hold (`1e-999`, `1e999`) is a parse error naming its line, because as a float it would become 0 or infinity and could match a metric it does not equal.
@@ -46,6 +47,7 @@ There are two datasets: `data/synthetic/` (small and tidy) and `data/synthetic/m
 - A paragraph is a run of non-blank lines; each list item (`- `, `* `, `1. `, `1) `) is its own paragraph.
 - A sentence ends at `.`, `!` or `?`, plus any closing brackets or quotes right after it, followed by whitespace or the end of the paragraph, so `71.3` does not split a sentence and `.)` ends one.
 - Punctuation inside a reference marker never ends a sentence.
+- Reference markers standing alone after a sentence ends (`We reach 93.4%. [run:r1]`) belong to that sentence.
 - A period after `e.g.`, `i.e.`, `Fig.`, `Figs.`, `Sec.`, `Eq.`, `Eqs.`, `Tab.`, `vs.`, `cf.` or `approx.` does not end a sentence; nor does `al.` after `et`, or `No.` before a number.
 - `[@key]`, `[@a; @b]` or `[@a, @b]` cites sources.
 - `[run:ID]` links a sentence to a run, and `[exp:ID]` links it to an experiment.
@@ -70,6 +72,7 @@ The one choice that makes every item read is the list: `1,23` is 1 and 23, `1,02
 A word that reads as one figure or a range is never a list, so `1,500` is 1,500 and `0.5-1,500` is 0.5 and 1,500.
 A list with more than one such choice, such as `1,234,5` (1,234 and 5, or 1, 234 and 5), is a parse error naming its line, so no reading is picked that might match a metric; a list with none is an identifier.
 A leading minus sign (`-0.25`, `−3.1%`) belongs to the figure; a dash between two figures (`10-20`, `71.3%-73.9%`) is a range.
+A percent sign or `points` written once after a range applies to both ends, so `93.4-95.0%` is 93.4% to 95.0%.
 A leading dot (`.713`) and an exponent (`1.0e-3`) are part of the number; the exponent scales both the value and the written precision.
 A unit suffix of up to three letters (`12.5ms`, `10k`, `3x`) is kept as written but does not rescale the number.
 `71.3%` and "71.3 points" (or `point`, `pp`, as a whole word, so `3 pp_score` is a count) are on the percent scale: stored as 0.713, and as written, 71.3.

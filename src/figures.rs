@@ -4,6 +4,7 @@
 //! A word is a maximal run of letters, digits, `_`, `.`, `,`, `+`, `%`, `×` and the
 //! dashes `-`, `−` (minus sign) and `–` (en dash); any other character separates words.
 //! Trailing `.` and `,` and leading `,` and `+` are punctuation, not part of the word.
+//! A `%` or "points" after a range applies to both ends ("93.4-95.0%").
 //! A word is then read by this grammar, first rule that fits:
 //!
 //! ```text
@@ -156,10 +157,17 @@ fn figure_or_range(text: &str, offset: usize, word: &str) -> Option<Vec<FigureRe
         .filter(|&(_, c)| DASHES.contains(&c))
         .find_map(|(at, dash)| {
             let right = at + dash.len_utf8();
-            Some(vec![
-                figure(text, offset, &word[..at])?,
-                figure(text, offset + right, &word[right..])?,
-            ])
+            let high = figure(text, offset + right, &word[right..])?;
+            // A unit written once after a range applies to both ends: "93.4-95.0%" and
+            // "5-10 points" are percentages at both ends.
+            let percent = matches!(&high, Ok(f) if f.percent);
+            let left = &word[..at];
+            let low = if percent && left.ends_with(|c: char| c.is_ascii_digit()) {
+                read_figure(text, offset, left, true)?
+            } else {
+                figure(text, offset, left)?
+            };
+            Some(vec![low, high])
         })
 }
 
@@ -280,6 +288,11 @@ fn stretch_commas(
 /// Read `word`, found at byte `offset` of `text`, as one figure: `None` when the grammar
 /// does not make it a figure, an error when it does but a float cannot hold it.
 fn figure(text: &str, offset: usize, word: &str) -> Option<FigureRead> {
+    read_figure(text, offset, word, false)
+}
+
+/// `figure`, read on the percent scale when `percent` is set.
+fn read_figure(text: &str, offset: usize, word: &str, percent: bool) -> Option<FigureRead> {
     let digits = |s: &str| s.bytes().take_while(u8::is_ascii_digit).count();
     let (negative, mut rest) = match word.strip_prefix(['-', '\u{2212}']) {
         Some(rest) => (true, rest),
@@ -337,7 +350,7 @@ fn figure(text: &str, offset: usize, word: &str) -> Option<FigureRead> {
         return None;
     }
     let end = offset + word.len();
-    let percent = percent_sign || (rest.is_empty() && followed_by_points(&text[end..]));
+    let percent = percent || percent_sign || (rest.is_empty() && followed_by_points(&text[end..]));
 
     let magnitude = if exponent == 0 {
         format!("0{number}").parse::<f64>().ok()?
@@ -531,6 +544,27 @@ mod tests {
     }
 
     #[test]
+    fn a_unit_after_a_range_applies_to_both_ends() {
+        check(
+            "93.4-95.0% and 5\u{2013}10 points, but 0.5-2ms and 1e-3-2%",
+            &[
+                ("93.4", 0.934, 0.0005, 93.4, 0.05, true),
+                ("95.0%", 0.95, 0.0005, 95.0, 0.05, true),
+                ("5", 0.05, 0.005, 5.0, 0.5, true),
+                ("10", 0.1, 0.005, 10.0, 0.5, true),
+                ("0.5", 0.5, 0.05, 0.5, 0.05, false),
+                ("2ms", 2.0, 0.5, 2.0, 0.5, false),
+                ("1e-3", 0.00001, 0.000005, 0.001, 0.0005, true),
+                ("2%", 0.02, 0.005, 2.0, 0.5, true),
+            ],
+        );
+        // A low end with its own suffix keeps it.
+        let figures = extract_figures("3x-5%").unwrap();
+        assert!(!figures[0].percent);
+        assert!(extract_figures("93.4-95.0%").unwrap()[0].measured);
+    }
+
+    #[test]
     fn a_hyphen_after_a_percentage_is_a_range() {
         check(
             "71.3%-73.9%",
@@ -675,7 +709,7 @@ mod tests {
             &[
                 ("10", 10.0, 0.5, 10.0, 0.5, false),
                 ("20", 20.0, 0.5, 20.0, 0.5, false),
-                ("5", 5.0, 0.5, 5.0, 0.5, false),
+                ("5", 0.05, 0.005, 5.0, 0.5, true),
                 ("10%", 0.1, 0.005, 10.0, 0.5, true),
                 ("0.1", 0.1, 0.05, 0.1, 0.05, false),
                 ("0.2", 0.2, 0.05, 0.2, 0.05, false),

@@ -73,6 +73,8 @@ pub fn parse_run_log(input: &str) -> Result<RunLog, ParseError> {
     let mut experiment_ids = HashSet::new();
     let mut run_ids = HashSet::new();
 
+    // A byte order mark, which some editors write at the start of UTF-8, is not JSON.
+    let input = input.strip_prefix('\u{FEFF}').unwrap_or(input);
     for (index, raw) in input.lines().enumerate() {
         let line = index + 1;
         if raw.trim().is_empty() {
@@ -262,6 +264,12 @@ mod tests {
 
     fn error_line(input: &str) -> usize {
         parse_run_log(input).unwrap_err().line
+    }
+
+    #[test]
+    fn a_byte_order_mark_before_the_first_record_is_not_part_of_it() {
+        let log = parse_run_log(&format!("\u{FEFF}{GOOD}")).unwrap();
+        assert_eq!(log, parse_run_log(GOOD).unwrap());
     }
 
     #[test]

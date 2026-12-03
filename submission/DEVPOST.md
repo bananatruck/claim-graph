@@ -83,7 +83,7 @@ The demo video is a terminal recording of `submission/demo.sh` rendered to video
 
 - Support is decided by the graph: every answer is a Cypher query on the reopened, read-only store, and a reference that the inputs do not define is a node the same queries find.
 - `trace` explains a number that no run produced directly, such as "6.1 points" as run r-002 (0.713) minus run r-001 (0.652).
-- The committed stores are part of the test suite: `cargo test` (145 tests) rebuilds both and compares them by content.
+- The committed stores are part of the test suite: `cargo test` (150 tests) rebuilds both and compares them by content.
 
 ## What we learned
 

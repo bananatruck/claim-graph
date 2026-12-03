@@ -86,6 +86,8 @@ const CLOSERS: &[char] = &[')', ']', '"', '\'', '\u{201D}', '\u{2019}'];
 /// `classify` decides which ones are checkable claims.
 pub fn parse_draft(input: &str) -> Result<Draft, ParseError> {
     let mut parser = Parser::default();
+    // A byte order mark, which some editors write at the start of UTF-8, is not text.
+    let input = input.strip_prefix('\u{FEFF}').unwrap_or(input);
     for (index, raw) in input.lines().enumerate() {
         parser.line(index + 1, raw)?;
     }
@@ -109,8 +111,8 @@ pub fn parse_draft(input: &str) -> Result<Draft, ParseError> {
 
 #[derive(Clone, Copy)]
 enum Block {
-    /// A code fence of `len` backticks, opened on `line`.
-    Fence { len: usize, line: usize },
+    /// A code fence of `len` backticks or tildes (`mark`), opened on `line`.
+    Fence { mark: char, len: usize, line: usize },
     /// A `$$` display-math block opened on `line`.
     Math { line: usize },
 }
@@ -158,11 +160,12 @@ impl Paragraph {
 impl Parser {
     fn line(&mut self, line: usize, raw: &str) -> Result<(), ParseError> {
         let mut trimmed = raw.trim();
-        let ticks = trimmed.chars().take_while(|c| *c == '`').count();
+        let run_of = |mark: char| trimmed.chars().take_while(|c| *c == mark).count();
         match self.block {
-            // A fence closes on a line of at least as many backticks and nothing else.
-            Some(Block::Fence { len, .. }) => {
-                if ticks >= len && trimmed[ticks..].trim().is_empty() {
+            // A fence closes on a line of at least as many of its marks and nothing else.
+            Some(Block::Fence { mark, len, .. }) => {
+                let marks = run_of(mark);
+                if marks >= len && trimmed[marks..].trim().is_empty() {
                     self.block = None;
                 }
                 return Ok(());
@@ -176,10 +179,19 @@ impl Parser {
             None => {}
         }
         // Three or more backticks open a fence, unless the line closes them again,
-        // which makes it inline code.
-        if ticks >= 3 && !trimmed[ticks..].contains('`') {
+        // which makes it inline code. Three or more tildes open one too.
+        let ticks = run_of('`');
+        let tildes = run_of('~');
+        let fence = if ticks >= 3 && !trimmed[ticks..].contains('`') {
+            Some(('`', ticks))
+        } else if tildes >= 3 {
+            Some(('~', tildes))
+        } else {
+            None
+        };
+        if let Some((mark, len)) = fence {
             self.flush()?;
-            self.block = Some(Block::Fence { len: ticks, line });
+            self.block = Some(Block::Fence { mark, len, line });
             return Ok(());
         }
         if let Some(rest) = trimmed.strip_prefix("$$") {
@@ -352,7 +364,33 @@ fn split_sentences(text: &str) -> Vec<(usize, &str)> {
         start = end;
     }
     push_trimmed(&mut sentences, text, start, text.len());
-    sentences
+    attach_trailing_markers(text, &markers, sentences)
+}
+
+/// Join a piece that holds only reference markers, as in "We reach 93.4%. [run:r1]", to the
+/// sentence before it, which is the one the markers support.
+fn attach_trailing_markers<'a>(
+    text: &'a str,
+    markers: &[(usize, usize)],
+    pieces: Vec<(usize, &'a str)>,
+) -> Vec<(usize, &'a str)> {
+    let mut joined: Vec<(usize, &'a str)> = Vec::with_capacity(pieces.len());
+    for (offset, piece) in pieces {
+        let end = offset + piece.len();
+        let only_markers = markers.iter().any(|&(a, _)| a == offset)
+            && piece.char_indices().all(|(i, c)| {
+                let at = offset + i;
+                markers.iter().any(|&(a, b)| a <= at && at <= b)
+                    || c.is_whitespace()
+                    || matches!(c, '.' | '!' | '?' | ';' | ',')
+                    || CLOSERS.contains(&c)
+            });
+        match joined.last_mut() {
+            Some((previous, sentence)) if only_markers => *sentence = &text[*previous..end],
+            _ => joined.push((offset, piece)),
+        }
+    }
+    joined
 }
 
 /// Byte ranges of `[@...]`, `[run:...]` and `[exp:...]` markers, to the closing `]` or the
@@ -669,6 +707,15 @@ mod tests {
     }
 
     #[test]
+    fn a_byte_order_mark_does_not_hide_the_title() {
+        // Editors on Windows often save UTF-8 with a byte order mark; it is not text.
+        let draft =
+            parse_draft("\u{FEFF}# Title\r\n\r\n## Results\r\n\r\nWe reach 0.5.\r\n").unwrap();
+        assert_eq!(draft.title, "Title");
+        assert_eq!(texts(&draft), ["We reach 0.5."]);
+    }
+
+    #[test]
     fn a_one_line_code_span_at_line_start_is_not_a_fence() {
         let draft =
             parse_draft("```x = 1``` sets the seed to 3.\n\nNext claim has 2 parts.\n").unwrap();
@@ -697,6 +744,41 @@ mod tests {
         assert_eq!(texts(&draft), ["Real text has 2 claims."]);
         let draft = parse_draft("```\ncode\n``` not a close\n```\nText has 3 parts.\n").unwrap();
         assert_eq!(texts(&draft), ["Text has 3 parts."]);
+    }
+
+    #[test]
+    fn a_marker_after_the_full_stop_belongs_to_the_sentence_before_it() {
+        let draft = parse_draft(
+            "We reach 93.4%. [run:r1]\n\nWe also reach 0.5! [@a; @b]. Then 0.7 [exp:E1].\n\n[run:r2] alone has 3 parts.\n",
+        )
+        .unwrap();
+        assert_eq!(
+            texts(&draft),
+            [
+                "We reach 93.4%. [run:r1]",
+                "We also reach 0.5! [@a; @b].",
+                "Then 0.7 [exp:E1].",
+                "[run:r2] alone has 3 parts."
+            ]
+        );
+        assert_eq!(draft.sentences[0].runs, ["r1"]);
+        assert_eq!(draft.sentences[1].citations, ["a", "b"]);
+    }
+
+    #[test]
+    fn a_tilde_fence_is_code_and_closes_only_with_tildes() {
+        let draft = parse_draft(
+            "~~~python\naccuracy = 0.912. loss = 1.5.\n```\nstill code 3.\n~~~\nReal text has 2 claims.\n",
+        )
+        .unwrap();
+        assert_eq!(texts(&draft), ["Real text has 2 claims."]);
+        // A backtick fence does not close on tildes either.
+        let draft = parse_draft("```\ncode 1.\n~~~\ncode 2.\n```\nText has 3 parts.\n").unwrap();
+        assert_eq!(texts(&draft), ["Text has 3 parts."]);
+        assert_eq!(
+            parse_draft("Intro has 1.\n\n~~~\ncode\n").unwrap_err().line,
+            3
+        );
     }
 
     #[test]
