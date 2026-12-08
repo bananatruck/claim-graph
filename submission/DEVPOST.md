@@ -59,7 +59,7 @@ The repository includes two synthetic datasets, written by hand and labelled as 
 
 ## Third-party tools
 
-- Rust crates: `clap`, `serde`, `serde_json`; for tests, `tempfile` and `relate-storage`.
+- Rust crates: `clap`, `serde`, `serde_json`, `tempfile` (the ingest workspace outside Unix) and `rustix` (directory handles on Unix); for tests, `relate-storage`.
 - GitHub Actions for CI, with the `Swatinem/rust-cache` action.
 
 ## AI tools
