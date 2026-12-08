@@ -2,6 +2,8 @@
 
 Find the claims in a research agent's draft that rest on nothing, on a superseded experiment, or on a number the cited run never produced.
 
+Demo video, a captioned terminal recording of [`submission/demo.sh`](submission/demo.sh): https://youtu.be/Fgfsx3Ew8Kw
+
 ## Use case
 
 AI research agents now run experiments and write the first draft of the paper about them.
