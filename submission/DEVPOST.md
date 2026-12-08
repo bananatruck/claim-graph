@@ -1,7 +1,7 @@
 # Devpost submission text: Claim Graph
 
 Text to paste into the Devpost form.
-`https://youtu.be/Fgfsx3Ew8Kw` is replaced with the video's URL once it is uploaded.
+The repository and video links below are filled in.
 
 ## Project name
 
