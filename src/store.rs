@@ -44,6 +44,8 @@ pub enum StoreError {
     /// No sentence has the requested ID.
     UnknownSentence(String),
     Io(std::io::Error),
+    /// Relate could not open the file at the path as a store.
+    Open(PathBuf, relate::Error),
     Relate(relate::Error),
     /// The store answered with a shape this program does not expect.
     Unexpected(String),
@@ -69,6 +71,7 @@ impl fmt::Display for StoreError {
             StoreError::NotUtf8(p) => write!(f, "store path is not valid UTF-8: {}", p.display()),
             StoreError::UnknownSentence(id) => write!(f, "no sentence with ID {id} in the store"),
             StoreError::Io(e) => write!(f, "{e}"),
+            StoreError::Open(p, e) => write!(f, "cannot open store {}: relate: {e}", p.display()),
             StoreError::Relate(e) => write!(f, "relate: {e}"),
             StoreError::Unexpected(m) => write!(f, "unexpected result from the store: {m}"),
         }
@@ -600,7 +603,7 @@ pub fn open_read_only(path: &Path) -> Result<relate::Database, StoreError> {
     if !path.is_file() {
         return Err(StoreError::Missing(path.to_path_buf()));
     }
-    Ok(relate::Database::open_read_only(uri)?)
+    relate::Database::open_read_only(uri).map_err(|e| StoreError::Open(path.to_path_buf(), e))
 }
 
 fn store_uri(path: &Path) -> Result<&str, StoreError> {

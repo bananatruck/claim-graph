@@ -561,3 +561,25 @@ fn ingest_names_a_store_directory_it_cannot_use() {
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 }
+
+/// A file that is not a Relate store is named in the error of every command that reads one.
+#[test]
+fn reading_a_file_that_is_not_a_store_names_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("notes.rl");
+    std::fs::write(&store, "not a store\n").unwrap();
+    let store = store.to_str().unwrap();
+    for args in [
+        &["unsupported", "--store", store][..],
+        &["audit", "--store", store],
+        &["explain", "--store", store, "--claim", "C1"],
+        &["trace", "--store", store, "--claim", "C1"],
+        &["query", "--store", store, "RETURN 1"],
+        &["dump", "--store", store],
+    ] {
+        let out = run(args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        let stderr = text(&out.stderr);
+        assert!(stderr.contains(store), "{args:?}: {stderr}");
+    }
+}
