@@ -64,7 +64,7 @@ It errs towards checking: a sentence such as "Fig. 3 shows the error rate" count
 
 ### Figures
 
-A figure is a number in a claim, outside reference markers.
+A figure is a number in a claim, outside reference markers, Markdown link targets (`[text](target)`) and bare `http://` or `https://` URLs; those targets and URLs are not read for comparison words either, so a sentence whose only number is in an arXiv link is prose.
 The text is read as whole words, and the grammar in `src/figures.rs` decides whether a word is a figure, a range of two figures, a comma list written without spaces, or an identifier holding none.
 So `r2`, `v1.2.3`, `1.2.3`, `gpt-3.5-turbo`, `UTF-8`, `x86-64`, `Llama-3.1-8B` and `3rd` are not figures.
 In a list written without spaces, each comma is a list comma or a thousands separator, and an item does not start with `0` and another digit.

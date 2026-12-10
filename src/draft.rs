@@ -274,7 +274,10 @@ impl Parser {
                 line: paragraph.line_at(start + offset),
                 message,
             })?;
-            let figures = extract_figures(&refs.plain).map_err(|e| ParseError {
+            // Link targets and URLs are addresses, not statements: their digits and words
+            // are blanked byte for byte, so offsets still map back to the sentence.
+            let plain = blank_links(&refs.plain);
+            let figures = extract_figures(&plain).map_err(|e| ParseError {
                 line: paragraph.line_at(start + refs.sentence_offset(e.offset)),
                 message: match e.problem {
                     Problem::Unrepresentable => format!(
@@ -288,7 +291,7 @@ impl Parser {
                 },
             })?;
             let reasons = classify(
-                &refs.plain,
+                &plain,
                 !refs.citations.is_empty(),
                 !(refs.runs.is_empty() && refs.experiments.is_empty()),
             );
@@ -539,6 +542,40 @@ fn extract_references(sentence: &str) -> Result<References, (usize, String)> {
     refs.segments.push((refs.plain.len(), copied_to));
     refs.plain.push_str(&sentence[copied_to..]);
     Ok(refs)
+}
+
+/// `text` with the target of each Markdown link (`](target)`, closed) and each bare `http://` or
+/// `https://` URL, up to the next whitespace, replaced by as many spaces as it has bytes.
+fn blank_links(text: &str) -> String {
+    let mut spans = Vec::new();
+    let mut from = 0;
+    while let Some(found) = text[from..].find("](") {
+        let open = from + found + 1;
+        // Without a closing `)` it is not a link, and the text after it is kept.
+        let Some(length) = text[open..].find(')') else {
+            break;
+        };
+        spans.push((open, open + length + 1));
+        from = open + length + 1;
+    }
+    let lower = text.to_ascii_lowercase();
+    for scheme in ["http://", "https://"] {
+        for (start, _) in lower.match_indices(scheme) {
+            let end = text[start..]
+                .find(char::is_whitespace)
+                .map_or(text.len(), |e| start + e);
+            spans.push((start, end));
+        }
+    }
+    let mut out = String::with_capacity(text.len());
+    for (at, c) in text.char_indices() {
+        if spans.iter().any(|&(a, b)| a <= at && at < b) {
+            out.extend(std::iter::repeat_n(' ', c.len_utf8()));
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 enum Kind {
@@ -910,6 +947,32 @@ mod tests {
         let sentence = &draft.sentences[0];
         assert!(sentence.citations.is_empty() && sentence.runs.is_empty());
         assert!(sentence.experiments.is_empty());
+    }
+
+    #[test]
+    fn link_targets_and_bare_urls_hold_no_figures_or_comparisons() {
+        let draft = parse_draft(
+            "The setup follows [the report](https://arxiv.org/abs/2401.12345).\nCode is at <https://example.org/best/2.5> and https://example.org/v/0.713, as in [Sec](notes.md#part-3.1).\nWe reach 71.3% (https://example.org/1.5).\n",
+        )
+        .unwrap();
+        assert_eq!(ids(&draft), ["P1", "P2", "C1"]);
+        let written: Vec<&str> = draft.sentences[2]
+            .figures
+            .iter()
+            .map(|f| f.as_written.as_str())
+            .collect();
+        assert_eq!(written, ["71.3%"]);
+        // The text is kept as written.
+        assert_eq!(
+            draft.sentences[0].text,
+            "The setup follows [the report](https://arxiv.org/abs/2401.12345)."
+        );
+    }
+
+    #[test]
+    fn a_number_after_a_link_is_reported_at_its_own_line() {
+        let error = parse_draft("See [it](https://x.org/a) and\nloss 1e-999.\n").unwrap_err();
+        assert_eq!(error.line, 2, "{error}");
     }
 
     #[test]
