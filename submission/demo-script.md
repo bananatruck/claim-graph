@@ -3,7 +3,8 @@
 Run from the repository root after `cargo build --release`, with `alias cg=./target/release/claim-graph`.
 `demo.sh` in this folder runs the same commands in order (it opens the committed stores read-only and builds its own store under `out/`, which git ignores).
 `demo.typescript` with `demo.timing` is a recording of it; replay it with `scriptreplay --timing submission/demo.timing submission/demo.typescript`.
-The submitted video is that recording rendered scene by scene, one screen per command, with captions; the captions below are the ones burned into it.
+The first submitted video (https://youtu.be/Fgfsx3Ew8Kw) is that recording rendered scene by scene, one screen per command, with captions; the captions below are the ones burned into it.
+Since 2026-12-10 the project page shows a shorter narrated video instead (https://youtu.be/Am8j-1q16bU), which runs `ingest`, `explain`, `audit` and two `query` commands on the same sample.
 
 ## 0:00 The problem (8 s)
 

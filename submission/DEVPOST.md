@@ -1,7 +1,7 @@
 # Devpost submission text: Claim Graph
 
 Text to paste into the Devpost form.
-`https://youtu.be/Fgfsx3Ew8Kw` is replaced with the video's URL once it is uploaded.
+The video on the project page is https://youtu.be/Am8j-1q16bU, uploaded on 2026-12-10; it replaced the silent terminal recording at https://youtu.be/Fgfsx3Ew8Kw.
 
 ## Project name
 
@@ -14,7 +14,7 @@ Find the claims in a research agent's draft that rest on nothing, on a supersede
 ## Links
 
 - Repository: https://github.com/bananatruck/claim-graph
-- Demo video (1 minute 50 seconds, silent, captioned): https://youtu.be/Fgfsx3Ew8Kw
+- Demo video (1 minute 16 seconds, narrated, captioned): https://youtu.be/Am8j-1q16bU
 
 ## Check it in three minutes
 
@@ -99,3 +99,8 @@ The demo video is a terminal recording of `submission/demo.sh` rendered to video
 ## Data
 
 All data in the repository is synthetic and written by hand; no experiment in it was run and no cited work exists.
+
+## Demo video
+
+The scenario in the demo video is made up, and everything on screen in it is real output of the tool on the bundled synthetic sample.
+Its narration is a synthetic voice made with ElevenLabs text to speech; nobody recorded it.
