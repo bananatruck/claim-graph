@@ -2,7 +2,7 @@
 name = "claim-graph"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.90"
 description = "Report every claim in a research draft that has no path to a run or a citation, using a Relate graph store."
 license = "MIT"
 publish = false

@@ -30,3 +30,18 @@ jobs:
         run: cargo test --locked
       - name: Build
         run: cargo build --locked --release
+
+  msrv:
+    # The oldest Rust that README.md and `rust-version` in Cargo.toml promise; keep the three
+    # in step. It is set by the newest `rust-version` among the locked dependencies.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust 1.90
+        run: |
+          rustup toolchain install 1.90 --profile minimal
+          rustup default 1.90
+          rustc --version
+      - uses: Swatinem/rust-cache@v2
+      - name: Build and test
+        run: cargo test --locked

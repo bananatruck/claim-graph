@@ -45,7 +45,7 @@ Relate capabilities used: embedded Rust API, single-file `.rl` store, explicit t
 
 ## Setup and run
 
-Prerequisites: Rust 1.88 or later with Cargo (`rustup update` if Cargo reports an older compiler), and a network connection for the first build to fetch crates.
+Prerequisites: Rust 1.90 or later with Cargo (`rustup update` if Cargo reports an older compiler), and a network connection for the first build to fetch crates.
 The first build compiles the Relate engine from source and takes a few minutes.
 
 ```bash
