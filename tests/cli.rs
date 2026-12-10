@@ -481,3 +481,45 @@ fn trace_accepts_a_negative_figure_as_a_separate_value() {
         assert!(text(&separate.stderr).contains(&format!("states \"{figure}\"")));
     }
 }
+
+/// Builds a store from a draft and a run log given as text, in a fresh directory.
+fn store_from(draft: &str, runs: &str) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let (draft_path, runs_path) = (dir.path().join("draft.md"), dir.path().join("runs.jsonl"));
+    std::fs::write(&draft_path, draft).unwrap();
+    std::fs::write(&runs_path, runs).unwrap();
+    let store = dir.path().join("claims.rl");
+    ok(&[
+        "ingest",
+        "--draft",
+        draft_path.to_str().unwrap(),
+        "--runs",
+        runs_path.to_str().unwrap(),
+        "--store",
+        store.to_str().unwrap(),
+    ]);
+    (dir, store)
+}
+
+/// A claim citing a completed run that recorded no metrics is a mismatch, and the report
+/// says the runs recorded nothing rather than ending on an empty list.
+#[test]
+fn a_mismatch_against_runs_with_no_metrics_says_so() {
+    let (_dir, store) = store_from(
+        "# T\n\n## Results\n\nWe reach 71.3% [run:r1].\n",
+        "{\"kind\":\"experiment\",\"id\":\"E1\",\"name\":\"a\"}\n{\"kind\":\"run\",\"id\":\"r1\",\"experiment\":\"E1\",\"status\":\"completed\"}\n",
+    );
+    let store = store.to_str().unwrap();
+    let audit = ok(&["audit", "--store", store]);
+    assert!(
+        audit.contains("C1 states 71.3%, but its cited runs recorded no metrics\n"),
+        "{audit}"
+    );
+    let explain = ok(&["explain", "--store", store, "--claim", "C1"]);
+    assert!(
+        explain.contains(
+            "Mismatch: 71.3% is not what its cited runs measured: they recorded no metrics\n"
+        ),
+        "{explain}"
+    );
+}

@@ -416,11 +416,15 @@ fn render_explanation(e: &Explanation) -> String {
         out.push_str(&render_stale(s));
     }
     for m in &e.mismatches {
+        let measured = if m.cited_results.is_empty() {
+            "they recorded no metrics".to_string()
+        } else {
+            m.cited_results.join("; ")
+        };
         let _ = writeln!(
             out,
-            "\nMismatch: {} is not what its cited runs measured: {}",
-            m.figure,
-            m.cited_results.join("; ")
+            "\nMismatch: {} is not what its cited runs measured: {measured}",
+            m.figure
         );
         if !m.stated_by.is_empty() {
             let _ = writeln!(
@@ -550,13 +554,21 @@ fn render_audit(a: &Audit) -> String {
         let _ = writeln!(out, "none");
     }
     for m in &a.mismatches {
-        let _ = writeln!(
-            out,
-            "{} states {}, but its cited runs measured: {}",
-            m.claim,
-            m.figure,
-            m.cited_results.join("; ")
-        );
+        if m.cited_results.is_empty() {
+            let _ = writeln!(
+                out,
+                "{} states {}, but its cited runs recorded no metrics",
+                m.claim, m.figure
+            );
+        } else {
+            let _ = writeln!(
+                out,
+                "{} states {}, but its cited runs measured: {}",
+                m.claim,
+                m.figure,
+                m.cited_results.join("; ")
+            );
+        }
         if !m.stated_by.is_empty() {
             let _ = writeln!(
                 out,
