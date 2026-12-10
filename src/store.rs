@@ -236,7 +236,7 @@ impl Destination {
             OFlags::DIRECTORY | access | OFlags::CLOEXEC,
             Mode::empty(),
         )
-        .map_err(std::io::Error::from)?;
+        .map_err(|e| in_directory(parent, "cannot open", e.into()))?;
         let inputs = inputs
             .iter()
             .map(|f| f.metadata().map(|m| (m.dev(), m.ino())))
@@ -294,19 +294,30 @@ impl<'a> Workspace<'a> {
             match rustix::fs::mkdirat(&destination.dir, name.as_str(), Mode::RWXU) {
                 Ok(()) => {}
                 Err(rustix::io::Errno::EXIST) => continue,
-                Err(e) => return Err(std::io::Error::from(e).into()),
+                Err(e) => {
+                    return Err(in_directory(
+                        &destination.parent,
+                        "cannot create the ingest workspace in",
+                        e.into(),
+                    ));
+                }
             }
-            let dir = match rustix::fs::openat(
+            let opened = rustix::fs::openat(
                 &destination.dir,
                 name.as_str(),
                 OFlags::DIRECTORY | OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
                 Mode::empty(),
-            ) {
+            );
+            let dir = match opened {
                 Ok(dir) => dir,
                 Err(e) => {
                     let _ =
                         rustix::fs::unlinkat(&destination.dir, name.as_str(), AtFlags::REMOVEDIR);
-                    return Err(std::io::Error::from(e).into());
+                    return Err(in_directory(
+                        &destination.parent,
+                        "cannot open the ingest workspace in",
+                        e.into(),
+                    ));
                 }
             };
             return Ok(Self {
@@ -361,7 +372,14 @@ impl<'a> Workspace<'a> {
     fn create(destination: &'a Destination) -> Result<Self, StoreError> {
         let dir = tempfile::Builder::new()
             .prefix(".claim-graph-ingest-")
-            .tempdir_in(&destination.parent)?;
+            .tempdir_in(&destination.parent)
+            .map_err(|e| {
+                in_directory(
+                    &destination.parent,
+                    "cannot create the ingest workspace in",
+                    e,
+                )
+            })?;
         Ok(Self {
             store: dir.path().join(STORE_FILE),
             dir,
@@ -382,6 +400,15 @@ impl Workspace<'_> {
     fn store_path(&self) -> &Path {
         &self.store
     }
+}
+
+/// An error from the store's directory, naming the directory: the operating system's own
+/// message does not say which path it was about.
+fn in_directory(dir: &Path, what: &str, e: std::io::Error) -> StoreError {
+    StoreError::Io(std::io::Error::new(
+        e.kind(),
+        format!("{what} the store's directory {}: {e}", dir.display()),
+    ))
 }
 
 /// Replace the destination entry with the complete store in `workspace`. `before` runs just

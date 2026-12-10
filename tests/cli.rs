@@ -523,3 +523,41 @@ fn a_mismatch_against_runs_with_no_metrics_says_so() {
         "{explain}"
     );
 }
+
+/// An ingest that cannot use the store's directory names the directory, not only the
+/// operating system's error.
+#[test]
+fn ingest_names_a_store_directory_it_cannot_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("missing");
+    let out = ingest(
+        &missing.join("claims.rl"),
+        "data/synthetic/draft.md",
+        "data/synthetic/runs.jsonl",
+        &[],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains(missing.to_str().unwrap()), "{stderr}");
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let locked = dir.path().join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+        // A user who can write there anyway (root) cannot see the error.
+        if std::fs::write(locked.join("probe"), b"").is_err() {
+            let out = ingest(
+                &locked.join("claims.rl"),
+                "data/synthetic/draft.md",
+                "data/synthetic/runs.jsonl",
+                &[],
+            );
+            assert_eq!(out.status.code(), Some(1));
+            let stderr = text(&out.stderr);
+            assert!(stderr.contains(locked.to_str().unwrap()), "{stderr}");
+        }
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
