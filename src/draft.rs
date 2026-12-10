@@ -274,9 +274,9 @@ impl Parser {
                 line: paragraph.line_at(start + offset),
                 message,
             })?;
-            // Link targets and URLs are addresses, not statements: their digits and words
+            // Inline code, link targets and URLs are not statements: their digits and words
             // are blanked byte for byte, so offsets still map back to the sentence.
-            let plain = blank_links(&refs.plain);
+            let plain = blank_code_and_links(&refs.plain);
             let figures = extract_figures(&plain).map_err(|e| ParseError {
                 line: paragraph.line_at(start + refs.sentence_offset(e.offset)),
                 message: match e.problem {
@@ -544,10 +544,36 @@ fn extract_references(sentence: &str) -> Result<References, (usize, String)> {
     Ok(refs)
 }
 
-/// `text` with the target of each Markdown link (`](target)`, closed) and each bare `http://` or
+/// `text` with each closed inline code span (a run of backticks up to the next run of as
+/// many), the target of each Markdown link (`](target)`, closed) and each bare `http://` or
 /// `https://` URL, up to the next whitespace, replaced by as many spaces as it has bytes.
-fn blank_links(text: &str) -> String {
+fn blank_code_and_links(text: &str) -> String {
     let mut spans = Vec::new();
+    let ticks = |from: usize| text[from..].bytes().take_while(|&b| b == b'`').count();
+    let mut from = 0;
+    while let Some(found) = text[from..].find('`') {
+        let open = from + found;
+        let n = ticks(open);
+        // The closing run has exactly as many backticks; without one the backticks are text.
+        let mut close = None;
+        let mut at = open + n;
+        while let Some(next) = text[at..].find('`') {
+            let start = at + next;
+            let m = ticks(start);
+            if m == n {
+                close = Some(start + m);
+                break;
+            }
+            at = start + m;
+        }
+        match close {
+            Some(end) => {
+                spans.push((open, end));
+                from = end;
+            }
+            None => from = open + n,
+        }
+    }
     let mut from = 0;
     while let Some(found) = text[from..].find("](") {
         let open = from + found + 1;
@@ -966,6 +992,28 @@ mod tests {
         assert_eq!(
             draft.sentences[0].text,
             "The setup follows [the report](https://arxiv.org/abs/2401.12345)."
+        );
+    }
+
+    #[test]
+    fn inline_code_holds_no_figures_or_comparisons() {
+        let draft = parse_draft(
+            "With `lr = 0.001` we reach 71.3% [run:r1].\nWe call `fit(x, 0.5)` and ``a `best` 2.5`` once.\nAn unclosed ` keeps 0.25.\n",
+        )
+        .unwrap();
+        assert_eq!(ids(&draft), ["C1", "P1", "C2"]);
+        let written = |i: usize| -> Vec<&str> {
+            draft.sentences[i]
+                .figures
+                .iter()
+                .map(|f| f.as_written.as_str())
+                .collect()
+        };
+        assert_eq!(written(0), ["71.3%"]);
+        assert_eq!(written(2), ["0.25"]);
+        assert_eq!(
+            draft.sentences[1].text,
+            "We call `fit(x, 0.5)` and ``a `best` 2.5`` once."
         );
     }
 
