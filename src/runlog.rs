@@ -72,6 +72,7 @@ pub fn parse_run_log(input: &str) -> Result<RunLog, ParseError> {
     let mut metric_lines = Vec::new();
     let mut experiment_ids = HashSet::new();
     let mut run_ids = HashSet::new();
+    let mut metric_keys = HashSet::new();
 
     // A byte order mark, which some editors write at the start of UTF-8, is not JSON.
     let input = input.strip_prefix('\u{FEFF}').unwrap_or(input);
@@ -118,6 +119,13 @@ pub fn parse_run_log(input: &str) -> Result<RunLog, ParseError> {
                 });
             }
             Record::Metric { run, name, value } => {
+                // A run produces one value per metric name; a repeat would match a figure
+                // twice, and a repeat with another value would leave the run's result open.
+                if !metric_keys.insert((run.clone(), name.clone())) {
+                    return Err(fail(format!(
+                        "metric `{name}` of run `{run}` is recorded twice"
+                    )));
+                }
                 metric_lines.push(line);
                 log.metrics.push(Metric { run, name, value });
             }
@@ -426,6 +434,18 @@ mod tests {
     fn a_duplicate_run_id_is_an_error() {
         let input = "{\"kind\":\"experiment\",\"id\":\"E1\",\"name\":\"a\"}\n{\"kind\":\"run\",\"id\":\"r\",\"experiment\":\"E1\",\"status\":\"completed\"}\n{\"kind\":\"run\",\"id\":\"r\",\"experiment\":\"E1\",\"status\":\"completed\"}\n";
         assert_eq!(error_line(input), 3);
+    }
+
+    #[test]
+    fn a_metric_recorded_twice_for_one_run_is_an_error() {
+        // Repeated, it would match a figure twice; with another value, it says two things.
+        let input = "{\"kind\":\"experiment\",\"id\":\"E1\",\"name\":\"a\"}\n{\"kind\":\"run\",\"id\":\"r\",\"experiment\":\"E1\",\"status\":\"completed\"}\n{\"kind\":\"metric\",\"run\":\"r\",\"name\":\"acc\",\"value\":0.5}\n{\"kind\":\"metric\",\"run\":\"r\",\"name\":\"loss\",\"value\":0.5}\n{\"kind\":\"metric\",\"run\":\"r\",\"name\":\"acc\",\"value\":0.5}\n";
+        let err = parse_run_log(input).unwrap_err();
+        assert_eq!(err.line, 5, "{err}");
+        assert!(err.message.contains("`acc`"), "{err}");
+        // The same name on two runs is two metrics.
+        let input = "{\"kind\":\"experiment\",\"id\":\"E1\",\"name\":\"a\"}\n{\"kind\":\"run\",\"id\":\"r\",\"experiment\":\"E1\",\"status\":\"completed\"}\n{\"kind\":\"run\",\"id\":\"s\",\"experiment\":\"E1\",\"status\":\"completed\"}\n{\"kind\":\"metric\",\"run\":\"r\",\"name\":\"acc\",\"value\":0.5}\n{\"kind\":\"metric\",\"run\":\"s\",\"name\":\"acc\",\"value\":0.6}\n";
+        assert_eq!(parse_run_log(input).unwrap().metrics.len(), 2);
     }
 
     #[test]

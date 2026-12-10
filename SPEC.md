@@ -90,7 +90,7 @@ One JSON object per line, with a `kind` field:
 - `{"kind":"note","text":"..."}`, which is ignored and lets a log carry its own synthetic-data label.
 
 Records may come in any order, and extra fields such as `timestamp` or `git_sha` are ignored.
-IDs must be unique and use only the characters a draft reference can (letters, digits, `-`, `_`, `.`, `:`); every run must name a defined experiment, every metric a defined run, and `supersedes` another defined experiment, with no cycle.
+IDs must be unique and use only the characters a draft reference can (letters, digits, `-`, `_`, `.`, `:`); every run must name a defined experiment, every metric a defined run, each run may record a metric name only once, and `supersedes` another defined experiment, with no cycle.
 An unknown `kind`, a missing required field or invalid JSON is an error with its line number.
 Only the status `completed` counts as support.
 
