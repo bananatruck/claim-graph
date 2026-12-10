@@ -52,7 +52,7 @@ The repository includes two synthetic datasets, written by hand and labelled as 
 
 ## Relate capabilities used
 
-- Embedded Rust API (`Database::open`, `open_read_only`, `connect`, `query_with_params`).
+- Embedded Rust API (`Database::open_with`, `open_read_only`, `connect`, `query_with_params`).
 - Single-file `.rl` store with the JSON snapshot codec.
 - Explicit transactions (`begin`, `commit`, `rollback`) and an explicit checkpoint.
 - Cypher: `UNWIND` batches with parameters, `MERGE ... ON CREATE SET`, `EXISTS`, `COUNT` and `COLLECT` subqueries, variable-length paths (`*1..2` and unbounded `SUPERSEDES*1..`), path functions, `labels` and `properties`.
@@ -83,7 +83,7 @@ The demo video is a terminal recording of `submission/demo.sh` rendered to video
 
 - Support is decided by the graph: every answer is a Cypher query on the reopened, read-only store, and a reference that the inputs do not define is a node the same queries find.
 - `trace` explains a number that no run produced directly, such as "6.1 points" as run r-002 (0.713) minus run r-001 (0.652).
-- The committed stores are part of the test suite: `cargo test` (150 tests) rebuilds both and compares them by content.
+- The committed stores are part of the test suite: `cargo test` (158 tests) rebuilds both and compares them by content.
 
 ## What we learned
 
