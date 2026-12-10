@@ -5,6 +5,7 @@
 //! dashes `-`, `−` (minus sign) and `–` (en dash); any other character separates words.
 //! Trailing `.` and `,` and leading `,` and `+` are punctuation, not part of the word.
 //! A `%` or "points" after a range applies to both ends ("93.4-95.0%").
+//! A `%` written as its own word ("71.3 %") and a `pp` suffix ("6.1pp") are percentages too.
 //! A word is then read by this grammar, first rule that fits:
 //!
 //! ```text
@@ -55,7 +56,7 @@ pub struct Figure {
     pub raw: f64,
     /// Half a unit in the last written digit, on the scale of `raw`.
     pub raw_tolerance: f64,
-    /// Written with `%`, or followed by the word "points", "point" or "pp".
+    /// Written with a `%` or `pp` suffix, or followed by the word "%", "points", "point" or "pp".
     pub percent: bool,
     /// A percentage, or written with a decimal point or an exponent.
     pub measured: bool,
@@ -336,7 +337,7 @@ fn read_figure(text: &str, offset: usize, word: &str, percent: bool) -> Option<F
         }
     }
 
-    let percent_sign = rest == "%";
+    let percent_sign = rest == "%" || rest.eq_ignore_ascii_case("pp");
     let suffix_ok = rest.is_empty()
         || percent_sign
         || rest == "\u{00D7}"
@@ -380,8 +381,8 @@ fn read_figure(text: &str, offset: usize, word: &str, percent: bool) -> Option<F
     }))
 }
 
-/// Whether the text after a number starts with whitespace and the whole word "points", "point"
-/// or "pp".
+/// Whether the text after a number starts with whitespace and the whole word "%", "points",
+/// "point" or "pp".
 fn followed_by_points(rest: &str) -> bool {
     let trimmed = rest.trim_start();
     if trimmed.len() == rest.len() {
@@ -393,7 +394,7 @@ fn followed_by_points(rest: &str) -> bool {
     let word = trimmed[..length]
         .trim_end_matches(['.', ','])
         .to_lowercase();
-    matches!(word.as_str(), "points" | "point" | "pp")
+    matches!(word.as_str(), "%" | "points" | "point" | "pp")
 }
 
 #[cfg(test)]
@@ -611,6 +612,26 @@ mod tests {
             ],
         );
         assert!(!extract_figures("3 pp_score").unwrap()[0].measured);
+    }
+
+    #[test]
+    fn a_spaced_percent_sign_and_a_glued_pp_are_on_the_percent_scale() {
+        // "71.3 %" is how ISO and many style guides write a percentage, and "6.1pp" is the
+        // usual short form of percentage points; read as plain numbers they could never
+        // match the run that produced them.
+        check(
+            "We reach 71.3 % and gain 6.1pp, or 5-10PP, on 93.4-95.0 % of tasks.",
+            &[
+                ("71.3", 0.713, 0.0005, 71.3, 0.05, true),
+                ("6.1pp", 0.061, 0.0005, 6.1, 0.05, true),
+                ("5", 0.05, 0.005, 5.0, 0.5, true),
+                ("10PP", 0.1, 0.005, 10.0, 0.5, true),
+                ("93.4", 0.934, 0.0005, 93.4, 0.05, true),
+                ("95.0", 0.95, 0.0005, 95.0, 0.05, true),
+            ],
+        );
+        // A percent sign glued to the next word is not a unit.
+        check("3 %of", &[("3", 3.0, 0.5, 3.0, 0.5, false)]);
     }
 
     #[test]
