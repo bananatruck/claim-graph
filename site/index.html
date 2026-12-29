@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Claim Graph: check an AI-written paper against its experiment log</title>
+<meta name="description" content="A command-line tool that finds unsupported claims in a research draft: missing citations, crashed or replaced runs, and numbers no experiment produced.">
+<link rel="canonical" href="https://bananatruck.github.io/claim-graph/">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/literata.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="styles.css">
+<meta name="theme-color" content="#e6e2f3">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Claim Graph">
+<meta property="og:title" content="Claim Graph: check an AI-written paper against its log">
+<meta property="og:description" content="The abstract says 74.2%. The run says 73.9%. Claim Graph finds the claims that nothing backs up.">
+<meta property="og:url" content="https://bananatruck.github.io/claim-graph/">
+<meta property="og:image" content="https://bananatruck.github.io/claim-graph/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A sentence from a draft with 74.2% highlighted, and a margin note saying its cited run measured 0.739.">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Claim Graph","description":"A command-line tool that checks the claims in a research draft against the run log and bibliography behind it.","applicationCategory":"DeveloperApplication","operatingSystem":"Linux","softwareVersion":"0.1.0","license":"https://github.com/bananatruck/claim-graph/blob/main/LICENSE","url":"https://bananatruck.github.io/claim-graph/","author":{"@type":"Person","name":"Keshav Jindal","url":"https://github.com/bananatruck"},"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="name" href="./">Claim Graph</a>
+  <nav aria-label="Page">
+    <a href="#support">What counts as support</a>
+    <a href="#install">Install</a>
+    <a href="https://github.com/bananatruck/claim-graph">Source</a>
+  </nav>
+</header>
+
+<main id="main">
+<section class="hero">
+  <h1>The abstract says 74.2%. The run says 73.9%.</h1>
+  <div class="pitch">
+    <p>AI agents run experiments and write the paper about them. Claim Graph reads the draft and the run log together, and finds the claims that nothing backs up, before you put your name on it.</p>
+    <a class="button" href="#install">Install Claim Graph</a>
+  </div>
+</section>
+
+<section class="desk" aria-labelledby="desk-title">
+  <h2 id="desk-title">One draft, five findings</h2>
+  <p class="how">The sentences are from a test draft that ships with the tool. The note on each one is what <code>claim-graph</code> prints about it.</p>
+  <div class="sheet">
+    <h3>Abstract</h3>
+    <div class="line bad">
+      <p>On the held-out notebooks it answers <mark>74.2%</mark> of questions correctly <span class="ref">[run:m-07]</span>.</p>
+      <p class="note"><b>Wrong number.</b> <code>74.2% is not what its cited runs measured: m-07 accuracy = 0.739</code></p>
+    </div>
+    <div class="line good">
+      <p>That is an improvement of <mark>4.4 points</mark> over the plain agent <span class="ref">[exp:E12]</span>.</p>
+      <p class="note"><b>Backed up.</b> <code>difference of accuracy: run m-07 (0.739) minus run m-06 (0.695)</code></p>
+    </div>
+    <h3>Results</h3>
+    <div class="line good">
+      <p>The final configuration answers <mark>73.9%</mark> of questions correctly <span class="ref">[run:m-07]</span>.</p>
+      <p class="note"><b>Backed up.</b> <code>accuracy 0.739 from run m-07 (completed) in experiment E12</code></p>
+    </div>
+    <div class="line bad">
+      <p>Our earlier pilot reached 71.3% <mark class="ref">[run:m-01]</mark>.</p>
+      <p class="note"><b>Out of date.</b> <code>experiment E10, which is superseded: E12 supersedes E11 supersedes E10</code></p>
+    </div>
+    <div class="line bad">
+      <p>As Ito et al. note, recomputation helps most on long notebooks <span class="ref">[@ito2024,</span> <mark class="ref">@ndiaye2022]</mark>.</p>
+      <p class="note"><b>Missing source.</b> <code>C6 cites source ndiaye2022: not listed in References</code></p>
+    </div>
+    <div class="line bad">
+      <p>A second seed confirms the result <mark class="ref">[run:m-99]</mark>.</p>
+      <p class="note"><b>No such run.</b> <code>unresolved: run:m-99</code></p>
+    </div>
+    <div class="line bad">
+      <p><mark>Fig. 3 shows</mark> the error rate by notebook length.</p>
+      <p class="note"><b>Nothing cited.</b> <code>no path to a completed run or a cited source</code></p>
+    </div>
+  </div>
+  <p class="made">The draft and its log were written by hand as test data. No experiment in them was run. One more backed-up sentence is left out here. The bold labels are ours, the rest is the tool's wording, shortened.</p>
+</section>
+
+<section id="support" class="support">
+  <h2>What counts as support</h2>
+  <p>A claim passes only if you can walk from it to something real. Claim Graph stores the draft and the log as one graph, so each answer is a path.</p>
+  <ul class="paths">
+    <li><span>claim</span><span>experiment</span><span>completed run</span></li>
+    <li><span>claim</span><span>citation</span><span>entry in the bibliography</span></li>
+    <li><span>number</span><span>metric</span><span>the run that produced it</span></li>
+  </ul>
+  <p>Sentences with no number, comparison or reference are treated as prose and left alone. The same input always gives the same result. No AI model is involved.</p>
+</section>
+
+<section class="use">
+  <h2>Give it two files</h2>
+  <div class="files">
+    <div>
+      <h3>The draft, in Markdown</h3>
+      <pre tabindex="0"><code>It answers 73.9% of questions [run:m-07].
+Others report the same [@ito2024].</code></pre>
+    </div>
+    <div>
+      <h3>The run log, one JSON record per line</h3>
+      <pre tabindex="0"><code>{"kind":"run","id":"m-07","experiment":"E12","status":"completed"}
+{"kind":"metric","run":"m-07","name":"accuracy","value":0.739}</code></pre>
+    </div>
+  </div>
+  <pre class="run" tabindex="0"><code>claim-graph ingest --draft draft.md --runs runs.jsonl --store paper.rl
+claim-graph audit --store paper.rl --fail</code></pre>
+  <p>With <code>--fail</code> it exits with status 3 when there are findings, so a script can stop there. You can also ask about one claim with <code>explain</code>, follow one number with <code>trace</code>, or run your own Cypher query with <code>query</code>.</p>
+</section>
+
+<section class="limits">
+  <h2>What it does not do</h2>
+  <ul>
+    <li>It does not read the cited paper, so it cannot tell whether a source says what you say it does.</li>
+    <li>It does not check numbers in tables, images or code.</li>
+    <li>It only understands the <code>[run:…]</code>, <code>[exp:…]</code> and <code>[@…]</code> references shown above. LaTeX is not supported.</li>
+    <li>It leans towards checking too much. The Fig. 3 line is an example.</li>
+  </ul>
+</section>
+
+<section id="install" class="install">
+  <h2>Install</h2>
+  <pre tabindex="0"><code>cargo install --locked --git https://github.com/bananatruck/claim-graph</code></pre>
+  <p>You need Rust 1.90 or newer. The first build takes a few minutes because it compiles <a href="https://relatedb.ai">Relate</a>, the graph database inside it. It is built and tested on Linux.</p>
+  <p>To try the draft above, clone the repository and run <code>claim-graph audit --store store/messy.rl</code> in it.</p>
+</section>
+</main>
+
+<footer>
+  <p>Made by <a href="https://github.com/bananatruck">Keshav Jindal</a>. Free, under the MIT licence.</p>
+  <p>Your draft stays on your machine. This site sets no cookies and runs no scripts. <a href="privacy.html">Privacy</a></p>
+</footer>
+</body>
+</html>
