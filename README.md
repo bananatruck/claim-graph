@@ -2,6 +2,8 @@
 
 Find the claims in a research agent's draft that rest on nothing, on a superseded experiment, or on a number the cited run never produced.
 
+Website: [bananatruck.github.io/claim-graph](https://bananatruck.github.io/claim-graph/)
+
 ## Use case
 
 AI research agents now run experiments and write the first draft of the paper about them.
@@ -52,6 +54,8 @@ The first build compiles the Relate engine from source and takes a few minutes.
 git clone https://github.com/bananatruck/claim-graph.git claim-graph && cd claim-graph
 cargo build --release
 ```
+
+To install the command without a clone: `cargo install --locked --git https://github.com/bananatruck/claim-graph`.
 
 The committed stores are ready to query:
 
@@ -110,6 +114,7 @@ mkdir -p out
 Other options: `--format json` on `unsupported`, `explain`, `trace`, `audit` and `query`; `--prose` on `unsupported`; and `--fail` on `unsupported` and `audit` to exit with status 3 when there are findings, for use in a pipeline.
 `claim-graph --help` and `claim-graph <command> --help` list everything.
 Run the tests with `cargo test`.
+Claim Graph opens no network connection: the draft, the log and the store stay on your machine.
 
 The store is an ordinary Relate store, so the `relate` CLI should open it too (`relate --database store/claim-graph.rl --read-only "MATCH (c:Claim) RETURN c.id, c.text"`); that path has not been tested in this project.
 
